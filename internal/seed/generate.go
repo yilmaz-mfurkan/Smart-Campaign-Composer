@@ -59,7 +59,8 @@ func Generate(reference time.Time) Data {
 		data.add(c.customer, c.events, reference)
 	}
 	for len(data.Customers) < customerCount {
-		data.add(randomCustomer(rng), randomEvents(rng), reference)
+		c := randomCustomer(rng)
+		data.add(c, randomEvents(rng, c.signedUpAge), reference)
 	}
 	return data
 }
@@ -122,23 +123,26 @@ func randomCustomer(rng *rand.Rand) customer {
 		city:         pick(rng, cities),
 		smsConsent:   rng.IntN(100) < 70,
 		emailConsent: rng.IntN(100) < 80,
-		signedUpAge:  randomAge(rng, 730),
+		signedUpAge:  randomAge(rng, 730*day),
 	}
 }
 
-func randomEvents(rng *rand.Rand) []event {
+// randomEvents returns purchases of the last 180 days and cart additions of the
+// last 90 days, but none from before the customer signed up.
+func randomEvents(rng *rand.Rand, signedUpAge time.Duration) []event {
 	var events []event
 	for range rng.IntN(4) {
-		events = append(events, event{Purchase, randomAmount(rng), randomAge(rng, 180)})
+		events = append(events, event{Purchase, randomAmount(rng), randomAge(rng, min(180*day, signedUpAge))})
 	}
 	for range rng.IntN(3) {
-		events = append(events, event{CartAdd, randomAmount(rng), randomAge(rng, 90)})
+		events = append(events, event{CartAdd, randomAmount(rng), randomAge(rng, min(90*day, signedUpAge))})
 	}
 	return events
 }
 
-func randomAge(rng *rand.Rand, maxDays int) time.Duration {
-	return time.Duration(rng.Int64N(int64(maxDays) * int64(day)))
+// randomAge returns a duration from zero up to and including the oldest age.
+func randomAge(rng *rand.Rand, oldest time.Duration) time.Duration {
+	return time.Duration(rng.Int64N(int64(oldest) + 1))
 }
 
 func randomAmount(rng *rand.Rand) string {

@@ -653,7 +653,7 @@ erDiagram
     }
 ```
 
-Phone and email are normalized before they are stored. Seed data has 5,000 customers, generated from a fixed random seed with dates relative to setup time, and includes deliberate edge cases such as very long names and customers without any consent.
+Phone and email are normalized before they are stored. Seed data has 5,000 customers, generated from a fixed random seed with dates relative to setup time, and includes deliberate edge cases such as very long names and customers without any consent. No customer has an event from before their signup.
 
 ### Indexes
 

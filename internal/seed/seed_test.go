@@ -87,6 +87,32 @@ func TestInterruptedSeedLeavesNothing(t *testing.T) {
 	}
 }
 
+// Checked in the database and not only on the generated values, because that is
+// what the segment queries read.
+func TestNoEventBeforeSignup(t *testing.T) {
+	ctx := context.Background()
+	db := testdb.New(t)
+	if _, err := InsertIfEmpty(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	var events, tooEarly, customers int
+	err := db.QueryRow(ctx, `
+		SELECT count(*),
+		       count(*) FILTER (WHERE e.occurred_at < c.signed_up_at),
+		       count(DISTINCT c.id) FILTER (WHERE e.occurred_at < c.signed_up_at)
+		FROM customer_events e JOIN customers c ON c.id = e.customer_id`).Scan(&events, &tooEarly, &customers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if events == 0 {
+		t.Fatal("there are no events to check")
+	}
+	if tooEarly > 0 {
+		t.Fatalf("%d events of %d customers happened before the signup", tooEarly, customers)
+	}
+}
+
 // "Added to cart but did not purchase in the last 30 days" has two readings. The
 // data must contain customers that tell them apart. Otherwise a wrong rule could
 // select the right customers by luck.
