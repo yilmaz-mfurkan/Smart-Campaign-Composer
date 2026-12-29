@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/testdb"
 )
 
 type nextTest struct {
@@ -142,4 +144,112 @@ func TestPermitIsGivenBackIfClaimingFails(t *testing.T) {
 		t.Fatalf("got found %v, error %v, want an error", found, err)
 	}
 	n.testPermit()
+}
+
+// The channel changes after the permit was granted, while the message is claimed.
+func TestChannelIsCheckedAgainAfterTheClaim(t *testing.T) {
+	ctx := context.Background()
+	rateLimited := Result{Outcome: RateLimited, RetryAfter: time.Minute}
+	tests := []struct {
+		name     string
+		halfOpen bool // the permit is a test
+		change   func(l *testLimiter, earlier permit)
+		want     bool // the message may be sent
+	}{
+		{"nothing changed", false, func(*testLimiter, permit) {}, true},
+		{"nothing changed during a test", true, func(*testLimiter, permit) {}, true},
+		{"another request succeeded", false, func(l *testLimiter, earlier permit) {
+			l.mustReport(earlier, Result{Outcome: Accepted})
+		}, true},
+		{"another request got a 429", false, func(l *testLimiter, earlier permit) {
+			l.mustReport(earlier, rateLimited)
+		}, false},
+		{"another request could not connect", false, func(l *testLimiter, earlier permit) {
+			l.mustReport(earlier, Result{Outcome: ConnectionFailed})
+		}, false},
+		{"the circuit opened", false, func(l *testLimiter, earlier permit) {
+			for range failuresToOpen {
+				l.mustReport(earlier, Result{Outcome: TemporaryError})
+			}
+		}, false},
+		{"a late 429 arrived during a test", true, func(l *testLimiter, earlier permit) {
+			l.mustReport(earlier, rateLimited)
+		}, false},
+		{"another test started", true, func(l *testLimiter, _ permit) {
+			l.pass(testFor)
+			l.mustGet("sms")
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			q := newTestQueue(t)
+			l := &testLimiter{t, q.db, &limiter{q.db}}
+			id := q.add(1, "sms")
+			earlier := l.mustGet("sms")
+			if tt.halfOpen {
+				l.halfOpen()
+			}
+			p := l.mustGet("sms")
+			p.requestedAt = time.Now().Add(time.Minute) // this test is not about expiry
+
+			// The claim has selected the message and waits for this lock.
+			tx, err := q.db.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if _, err := tx.Exec(ctx, `LOCK TABLE messages IN SHARE MODE`); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan bool, 1)
+			go func() {
+				_, found, err := nextMessage(ctx, q.queue, l.limiter, p)
+				if err != nil {
+					t.Error(err)
+				}
+				done <- found
+			}()
+			testdb.WaitFor(t, "the claim to wait for the lock", func() bool {
+				var waiting int
+				err := q.db.QueryRow(ctx, `
+					SELECT count(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+				return err == nil && waiting == 1
+			})
+			tt.change(l, earlier)
+			tx.Rollback(ctx)
+
+			if found := <-done; found != tt.want {
+				t.Fatalf("got a message to send: %v, want %v", found, tt.want)
+			}
+			if tt.want {
+				q.wantMessage(id, "sending", "")
+				return
+			}
+			// Nothing was sent, so nothing is ambiguous and no budget is used.
+			q.wantMessage(id, "pending", "")
+			q.wantAttempts(id, "not_sent")
+			var failures int
+			var ambiguous bool
+			q.scan(`SELECT failure_count, has_ambiguous_attempt FROM messages`, nil, &failures, &ambiguous)
+			if failures != 0 || ambiguous {
+				t.Errorf("got %d failures, ambiguous %v", failures, ambiguous)
+			}
+			l.wantBlocked("sms") // giving the permit back did not end the pause
+		})
+	}
+}
+
+// Without this, the message would stay `sending` until its lease expires, and then
+// count as ambiguous although nothing was sent.
+func TestMessageReturnsToTheQueueIfTheCheckFails(t *testing.T) {
+	n := newNextTest(t)
+	id := n.add(1, "sms")
+	p := n.testPermit()
+	n.exec(`ALTER TABLE channel_limits RENAME TO broken`)
+	if _, found, err := nextMessage(context.Background(), n.queue, n.limits.limiter, p); err == nil || found {
+		t.Fatalf("got found %v, error %v, want an error", found, err)
+	}
+	n.wantMessage(id, "pending", "")
+	n.wantAttempts(id, "not_sent")
 }

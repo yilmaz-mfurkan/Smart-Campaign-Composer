@@ -103,6 +103,20 @@ func (l *limiter) giveBack(ctx context.Context, p permit) error {
 		WHERE channel = $1 AND circuit_no = $2`, p.channel, p.circuitNo)
 }
 
+// stillValid checks right before sending that the channel has not been paused since
+// the permit was granted. A new circuit number means that the circuit opened or that
+// another test started. It does not read circuit_open_until, because a test permit
+// blocks the channel itself.
+func (l *limiter) stillValid(ctx context.Context, p permit) (valid bool, err error) {
+	err = l.db.QueryRow(ctx, `
+		SELECT circuit_no = $2 AND (cooldown_until IS NULL OR cooldown_until <= clock_timestamp())
+		FROM channel_limits WHERE channel = $1`, p.channel, p.circuitNo).Scan(&valid)
+	if err != nil {
+		return false, fmt.Errorf("check permit: %w", err)
+	}
+	return valid, nil
+}
+
 // pause stops the channel after a 429. This is the only result that counts even if
 // it is late, because it is an instruction from the provider. GREATEST ignores null.
 func (l *limiter) pause(ctx context.Context, channel string, d time.Duration) error {

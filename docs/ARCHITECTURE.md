@@ -379,7 +379,7 @@ flowchart TD
     permit -->|yes| claim[Claim next message<br/>and insert attempt row]
     claim -->|queue empty| backoff[Idle backoff<br/>100 ms to 1 s] --> idle
     claim -->|no consent or<br/>destination changed| skip[Finish without sending] --> claim
-    claim -->|claimed| late{More than 40 ms since<br/>permit was requested?}
+    claim -->|claimed| late{Channel paused since, or<br/>permit older than 40 ms?}
     late -->|yes| release[Record not_sent<br/>and return to pending] --> idle
     late -->|no| http[HTTP request to provider]
     http --> result[Store result]
@@ -435,6 +435,7 @@ stateDiagram-v2
 - **One test request.** The update that grants the test permit also blocks the channel for 10 seconds, so only one worker can get it. The 10 seconds matter only if that worker crashes.
 - **Unused test permits are given back**, for example when no message is due, consent was withdrawn or the permit expired. The next request can then be the test immediately.
 - **Late results do not count.** `circuit_no` increases when the circuit opens and when a test starts. A result changes the circuit only if its permit has the current number. The result of the message itself is always stored. A late `429` is the only exception: it still pauses the channel, because `Retry-After` is an instruction from the provider.
+- **The channel is checked again after the claim**, right before sending. If it was paused or the circuit changed since the permit was granted, the message goes back to the queue as `not_sent`. A request can still leave in the moment between this check and the pause.
 - `cooldown_until` is separate, so closing the circuit cannot cancel the pause of a `429`.
 
 ### Claiming
@@ -498,7 +499,7 @@ A `503` is about one request only (see the [provider contract](#provider-contrac
 | `500`, `502`, `504`, timeout, dropped connection, any unexpected status | `ambiguous` | Yes | Yes |
 | `422` key reused with a different payload | `key_conflict` | - | Ends as `unknown` and logs an alert |
 | No connection could be opened | `connection_failed` | No | No |
-| Permit expired before sending | `not_sent` | No | No |
+| Permit expired, or the channel was paused, before sending | `not_sent` | No | No |
 | Lease expired without a stored result | `lease_expired` | Yes | Yes |
 
 ### Retries
@@ -506,7 +507,7 @@ A `503` is about one request only (see the [provider contract](#provider-contrac
 - **Budget:** 10 failures, counted in `failure_count` when a result is stored.
 - **Backoff:** doubles from 1 second up to 2 minutes, plus up to a quarter at random. All 10 attempts together take about 6 to 8 minutes.
 - **Deadline:** 30 minutes from the first claim. If the next attempt would be later than that, the message ends immediately.
-- **429:** the whole channel pauses. `cooldown_until` moves forward to the later of its current value and the new one, so parallel 429 responses do not add up. No messages are claimed during the pause.
+- **429:** the whole channel pauses. `cooldown_until` moves forward to the later of its current value and the new one, so parallel 429 responses do not add up. No permits are granted during the pause, and permits granted just before it are not used.
 - **`Retry-After`:** seconds and HTTP-date are both supported. A missing or invalid value falls back to normal backoff.
 
 Workers do not sleep while holding a message. The next attempt time is stored in `next_attempt_at`.
@@ -870,6 +871,7 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | 429 in both `Retry-After` formats | The channel waits, the other channel continues |
 | Several 429 responses at the same time with different `Retry-After` values | The channel resumes after the latest one. Waits are not added together, and no retry budget is used |
 | Many workers ask for a permit when the circuit breaker's pause ends | Exactly one test request |
+| `429` or open circuit while another worker is claiming | Nothing is sent. The message returns to the queue and uses no retry budget |
 | Late result from before the circuit opened | The message is updated, the circuit is not |
 | Test permit with nothing to send | The next request can be the test immediately |
 | Consent withdrawn or destination changed after approval | `skipped`, and the provider receives no request |

@@ -20,10 +20,13 @@ func nextMessage(ctx context.Context, q *queue, l *limiter, p permit) (c claim, 
 	if result != claimed {
 		return claim{}, false, l.giveBack(ctx, p)
 	}
-	if p.expired() {
-		// The claim took too long. The message returns to the queue.
-		_, err = q.save(ctx, c, Result{Outcome: NotSent})
-		return claim{}, false, errors.Join(err, l.giveBack(ctx, p))
+	// The claim took some time. Another worker may have paused the channel, or the
+	// permit may be too old by now. Expiry comes last, because this check takes time
+	// as well.
+	valid, err := l.stillValid(ctx, p)
+	if err != nil || !valid || p.expired() {
+		_, saveErr := q.save(ctx, c, Result{Outcome: NotSent})
+		return claim{}, false, errors.Join(err, saveErr, l.giveBack(ctx, p))
 	}
 	return c, true, nil
 }

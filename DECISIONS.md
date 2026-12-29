@@ -138,6 +138,8 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 
 **Late results:** Up to 40 requests can be in flight when the circuit opens. A number on each permit shows whether its result is still current. This is the same idea as `claim_no` for messages. A `429` is the only result that counts even if it is late.
 
+**A permit can become outdated:** Another worker can pause the channel while a message is being claimed. The channel is therefore read once more before sending. This costs one small query per message. It cannot be airtight, because that would need a database lock during the HTTP request. The requests that slip through are few, and they are refused by the provider or fail like any other.
+
 **Trade-off:** Three more columns and one more rule to explain. After the provider recovers, it can take up to about 30 seconds until sending resumes.
 
 ## Audience and approval
