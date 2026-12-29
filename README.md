@@ -21,6 +21,12 @@ The API is then available at <http://localhost:8088>:
 
 To change the port or use Claude instead of the mock LLM, copy `.env.example` to `.env` and edit it. The Claude key is read only from that file, never from your shell.
 
+After changing or pulling code, stop the application first. With Compose 2.38, the first `up --build` after a plain `up` can keep running the old containers without an error.
+
+```bash
+docker compose down && docker compose up --build
+```
+
 `docker compose down` keeps the data. To start again with fresh demo data, whose dates are relative to the first start, delete the volume:
 
 ```bash

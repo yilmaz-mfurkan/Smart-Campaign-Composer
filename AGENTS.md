@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phase 1 (foundation) is built and waiting for review. The programs only have health checks.** Update this line as the project grows.
+**Current state: phase 1 (foundation) is complete, phase 2 (mock provider) is next. The programs only have health checks.** Update this line as the project grows.
 
 ## Read first
 
@@ -62,6 +62,7 @@ Breaking one of these is a bug even if all tests pass.
 - Do not hold a database connection or transaction while waiting or during an HTTP call.
 - Do not put the permit query and the claim in one transaction.
 - `WriteTimeout` and nginx buffering break SSE.
+- `docker compose up --build` can silently keep old containers, and then a new migration does not run. Run `docker compose down` first.
 - Pass the API key to the Anthropic SDK explicitly. Otherwise it looks for other credentials.
 - Check the current SDK documentation before writing Claude API code. Do not rely on memory.
 
