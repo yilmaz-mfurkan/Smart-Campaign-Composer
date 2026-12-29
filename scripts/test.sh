@@ -19,6 +19,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 ./scripts/check-build-context.sh
+./scripts/check-api-key.sh
 
 compose build --quiet tests
 compose run --rm tests sh -c '

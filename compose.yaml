@@ -1,0 +1,76 @@
+name: smart-campaign-composer
+
+# Passwords are fixed development values. Postgres is reachable only from inside
+# this Compose network.
+
+x-health-check: &health-check
+  test: wget -q -O /dev/null http://127.0.0.1:8080/readyz
+  interval: 5s
+  timeout: 3s
+  retries: 5
+  start_period: 30s
+  start_interval: 500ms
+
+services:
+  postgres:
+    image: postgres:18.7-bookworm
+    environment:
+      POSTGRES_PASSWORD: postgres
+      APP_DB_PASSWORD: app
+      PROVIDER_DB_PASSWORD: provider
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      # -h matters. While the image initializes, a temporary server listens on
+      # the Unix socket only, and it must not count as healthy.
+      test: pg_isready -h 127.0.0.1 -U postgres
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 60s
+      start_interval: 500ms
+
+  setup:
+    build: { context: ., args: { SERVICE: setup } }
+    environment:
+      DATABASE_URL: postgres://app:app@postgres:5432/app
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: ., args: { SERVICE: api } }
+    # The Claude key comes only from this file. `environment` with ${...} would
+    # also read it from the host shell.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://app:app@postgres:5432/app
+    ports:
+      - "127.0.0.1:${API_PORT:-8088}:8080"
+    healthcheck: *health-check
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+  worker:
+    build: { context: ., args: { SERVICE: worker } }
+    environment:
+      DATABASE_URL: postgres://app:app@postgres:5432/app
+    healthcheck: *health-check
+    deploy:
+      replicas: 2
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      provider: { condition: service_healthy }
+
+  provider:
+    build: { context: ., args: { SERVICE: provider } }
+    environment:
+      DATABASE_URL: postgres://provider:provider@postgres:5432/provider
+    healthcheck: *health-check
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  postgres-data:

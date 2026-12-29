@@ -15,3 +15,15 @@ ENV GOPROXY=off
 RUN go build -race std github.com/jackc/pgx/v5/pgxpool github.com/jackc/pgx/v5/stdlib \
     github.com/pressly/goose/v3
 COPY . .
+
+FROM deps AS build
+ARG SERVICE
+COPY . .
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -o /out/service ./cmd/${SERVICE}
+
+# Last stage, and therefore the default. Alpine provides wget for health checks.
+FROM alpine:3.25.1 AS runtime
+COPY --from=build /out/service /service
+USER nobody
+ENTRYPOINT ["/service"]
