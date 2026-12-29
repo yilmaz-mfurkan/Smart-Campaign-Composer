@@ -45,6 +45,15 @@ Breaking one of these is a bug even if all tests pass.
 - A result is written only if `claim_no` still matches.
 - `internal/delivery` never imports `internal/llm`. `internal/provider` imports no other internal package.
 
+**Logging**
+- Never log sensitive payloads or customer data: names, phone numbers, emails, message text, briefs, LLM prompts and responses, or API keys. Log identifiers, counts and error codes instead.
+
+## LLM use and cost
+
+- Always use the mock LLM during development and in automated tests.
+- Never make a paid API call without the owner's approval. This includes `make eval` and single test requests.
+- Keep the holdout cases separate. Never use them for prompt tuning or model selection, only for the final report on the chosen configuration.
+
 ## Easy mistakes in this project
 
 - `len(s)` counts bytes in Go. Normalize to NFC and count code points.
@@ -71,6 +80,7 @@ Breaking one of these is a bug even if all tests pass.
 - For critical rules, write the failing test first and check that it fails for the expected reason.
 - At the end of each phase, run the full test suite, not only the new tests.
 - Tests use real Postgres, never the internet, and wait for conditions instead of sleeping.
+- Keep the seed data deterministic and internally consistent. For example, no customer has an event from before their signup. A new kind of data needs a test for its consistency.
 - Never weaken, skip or delete a failing test to make the suite pass. Find the cause.
 - Report results as they are. Say what was not run or not verified.
 
