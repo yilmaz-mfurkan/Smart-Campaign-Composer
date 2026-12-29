@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: planning is finished, no code exists yet.** Update this line as the project grows.
+**Current state: phase 1 (foundation) is in progress.** Update this line as the project grows.
 
 ## Read first
 
@@ -11,7 +11,14 @@ Smart Campaign Composer turns a marketer's brief into an audience and SMS/email 
 
 ## Commands
 
-None yet. Add a command here only after running it successfully. Planned names: `docker compose up`, `make test`, `make loadtest`, `make eval`.
+Add a command here only after running it successfully.
+
+| Command | Purpose |
+|---|---|
+| `make test` | Full test suite. Needs only Docker and Make |
+| `make test ARGS="-run NoInternet -v"` | Extra arguments for `go test` |
+
+Planned: `docker compose up`, `make loadtest`, `make eval`.
 
 ## Rules that must not be broken
 

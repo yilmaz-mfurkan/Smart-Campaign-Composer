@@ -1,0 +1,21 @@
+# Secrets. .env.example is the only environment file in the repository.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build and test output
+/bin/
+*.test
+*.out
+coverage.*
+
+# Frontend, built in a separate session
+node_modules/
+/web/dist/
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/

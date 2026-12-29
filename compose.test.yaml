@@ -1,0 +1,33 @@
+# Used only by scripts/test.sh. It shares nothing with compose.yaml: no volumes,
+# no networks and no published ports.
+services:
+  postgres:
+    image: postgres:18.7-bookworm
+    environment:
+      POSTGRES_PASSWORD: test
+    # In memory: fast, and gone when the container is.
+    tmpfs: /var/lib/postgresql
+    healthcheck:
+      # -h matters. While the image initializes, a temporary server listens on
+      # the Unix socket only, and it must not count as healthy.
+      test: pg_isready -h 127.0.0.1 -U postgres
+      interval: 500ms
+      timeout: 2s
+      retries: 60
+    networks: [isolated]
+
+  tests:
+    image: smart-campaign-composer-tests
+    build:
+      context: .
+      target: test
+    environment:
+      TEST_ADMIN_DATABASE_URL: postgres://postgres:test@postgres:5432/postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [isolated]
+
+networks:
+  isolated:
+    internal: true # no route to the internet
