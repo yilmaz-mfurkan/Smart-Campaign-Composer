@@ -63,7 +63,7 @@ Breaking one of these is a bug even if all tests pass.
 - Do not use SQL `now()` in segment queries. Pass the reference time. Limiter and lease queries do use the database clock.
 - Do not hold a database connection or transaction while waiting or during an HTTP call.
 - Do not put the permit query and the claim in one transaction.
-- A cancelled context also cancels the cleanup. Store results and give permits back with `context.WithoutCancel` and a time limit.
+- A cancelled context also cancels the cleanup. Store results and give permits back with `cleanUp`, which has its own time limit. Steps that share one time limit must run at the same time, or a blocked one uses up the time of the others.
 - `WriteTimeout` and nginx buffering break SSE.
 - `docker compose up --build` can silently keep old containers, and then a new migration does not run. Run `docker compose down` first.
 - Pass the API key to the Anthropic SDK explicitly. Otherwise it looks for other credentials.

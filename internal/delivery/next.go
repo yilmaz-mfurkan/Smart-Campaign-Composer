@@ -24,13 +24,13 @@ func nextMessage(ctx context.Context, q *queue, l *limiter, p permit) (c claim, 
 		}
 	}
 
-	// Nothing will be sent. If ctx was cancelled, the cleanup would fail as well, so
-	// it gets its own context.
-	cleanup, cancel := cleanupContext(ctx)
-	defer cancel()
-	if result == claimed {
-		_, saveErr := q.save(cleanup, c, Result{Outcome: NotSent})
-		err = errors.Join(err, saveErr)
+	// Nothing will be sent, so everything goes back.
+	giveBack := func(ctx context.Context) error { return l.giveBack(ctx, p) }
+	if result != claimed {
+		return claim{}, false, errors.Join(err, cleanUp(ctx, giveBack))
 	}
-	return claim{}, false, errors.Join(err, l.giveBack(cleanup, p))
+	return claim{}, false, errors.Join(err, cleanUp(ctx, giveBack, func(ctx context.Context) error {
+		_, err := q.save(ctx, c, Result{Outcome: NotSent})
+		return err
+	}))
 }

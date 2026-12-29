@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -173,25 +174,27 @@ func sleep(ctx context.Context, d time.Duration) {
 func (w *Worker) deliver(ctx context.Context, c claim, p permit) {
 	r := w.provider.send(ctx, c)
 
-	// Nobody else knows this result. If ctx was cancelled in the meantime, it must
-	// still be stored: losing a 202 would mean another request later, or a message
-	// that ends as unknown although it was accepted.
-	ctx, cancel := cleanupContext(ctx)
-	defer cancel()
-
 	// Never the claim itself: it contains the recipient and the text.
 	log := slog.With("message_id", c.messageID, "claim_no", c.no, "channel", c.channel, "outcome", r.Outcome)
 	if r.Outcome == KeyConflict {
 		log.Error("the provider knows this message with different content")
 	}
-	stored, err := w.queue.save(ctx, c, r)
+	// Nobody else knows this result, so it is stored even if ctx was cancelled.
+	// Losing a 202 would mean another request later, or a message that ends as
+	// unknown although it was accepted. Losing a 429 would mean that all workers
+	// continue although the provider told us to stop.
+	err := cleanUp(ctx,
+		func(ctx context.Context) error {
+			stored, err := w.queue.save(ctx, c, r)
+			if err == nil && !stored {
+				log.Warn("result discarded, the claim is not the current one")
+			}
+			return err
+		},
+		func(ctx context.Context) error { return w.limiter.report(ctx, p, r) },
+	)
 	if err != nil {
-		log.Error("result not stored, the message will be retried when its lease expires", "error", err)
-	} else if !stored {
-		log.Warn("result discarded, the claim is not the current one")
-	}
-	if err := w.limiter.report(ctx, p, r); err != nil {
-		log.Error("result not reported to the limiter", "error", err)
+		log.Error("result not completely stored, the lease covers the message", "error", err)
 	}
 }
 
@@ -199,7 +202,16 @@ func (w *Worker) deliver(ctx context.Context, c claim, p permit) {
 // that fails is covered by the lease and by testFor.
 const cleanupTimeout = 2 * time.Second
 
-// cleanupContext is for work that has to be finished even if ctx was cancelled.
-func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+// cleanUp runs steps that have to happen even if ctx was cancelled. They run at the
+// same time, so a step that is blocked does not use up the time of the others.
+func cleanUp(ctx context.Context, steps ...func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	errs := make([]error, len(steps)) // one place each, so no lock is needed
+	var wg sync.WaitGroup
+	for i, step := range steps {
+		wg.Go(func() { errs[i] = step(ctx) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }

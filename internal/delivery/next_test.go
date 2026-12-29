@@ -341,3 +341,26 @@ func (q *testQueue) waitForLock() {
 		return err == nil && waiting == 1
 	})
 }
+
+// The message cannot be returned to the queue in time. That is covered by its lease,
+// and it must not keep the channel blocked as well.
+func TestPermitIsGivenBackIfTheMessageIsLocked(t *testing.T) {
+	n := newNextTest(t)
+	n.add(1, "sms")
+	p := n.testPermit()
+	unlockChannel := n.lock(`LOCK TABLE channel_limits IN ACCESS EXCLUSIVE MODE`)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		nextMessage(ctx, n.queue, n.limits.limiter, p)
+	}()
+	n.waitForLock() // the message is claimed, and the last check is waiting
+	unlockMessage := n.lock(`SELECT 1 FROM messages FOR UPDATE`)
+	cancel()
+	unlockChannel()
+	<-done
+	n.testPermit()
+	unlockMessage()
+}

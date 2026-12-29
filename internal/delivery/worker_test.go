@@ -277,3 +277,46 @@ func TestLogsContainNoCustomerData(t *testing.T) {
 		}
 	}
 }
+
+// lock holds a lock until unlock is called or the test ends.
+func (q *testQueue) lock(sql string) (unlock func()) {
+	q.t.Helper()
+	tx, err := q.db.Begin(context.Background())
+	if err != nil {
+		q.t.Fatal(err)
+	}
+	unlock = sync.OnceFunc(func() { tx.Rollback(context.Background()) })
+	q.t.Cleanup(unlock)
+	if _, err := tx.Exec(context.Background(), sql); err != nil {
+		q.t.Fatal(err)
+	}
+	return unlock
+}
+
+// The message and the channel are two separate things to store. If one of them is
+// blocked until the time is up, the other one must still be stored.
+func TestOneBlockedResultDoesNotLoseTheOther(t *testing.T) {
+	t.Run("the message is locked", func(t *testing.T) {
+		t.Parallel()
+		w := newTestWorker(t)
+		id := w.add(1, "sms")
+		w.script(`{"before":{"fault":"429"},"retry_after":"60"}`)
+		c, p := w.prepare()
+		unlock := w.lock(`SELECT 1 FROM messages FOR UPDATE`)
+		w.worker.deliver(context.Background(), c, p)
+		unlock()
+		w.wantMessage(id, "sending", "") // the lease covers this
+		w.limits.pass(55 * time.Second)
+		w.limits.wantBlocked("sms")
+	})
+	t.Run("the channel is locked", func(t *testing.T) {
+		t.Parallel()
+		w := newTestWorker(t)
+		id := w.add(1, "sms")
+		c, p := w.prepare()
+		unlock := w.lock(lockLimits)
+		w.worker.deliver(context.Background(), c, p)
+		unlock()
+		w.wantMessage(id, "sent", "")
+	})
+}
