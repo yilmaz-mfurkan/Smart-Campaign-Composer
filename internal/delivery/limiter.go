@@ -13,6 +13,7 @@ import (
 const (
 	slot           = 10526 * time.Microsecond // 95 requests per second
 	permitLifetime = 40 * time.Millisecond
+	maxPermitWait  = 250 * time.Millisecond
 
 	// Circuit breaker
 	failuresToOpen = 10
@@ -65,6 +66,18 @@ func (l *limiter) request(ctx context.Context, channel string) (p permit, grante
 		return permit{}, false, fmt.Errorf("request permit: %w", err)
 	}
 	return p, true, nil
+}
+
+// waitingTime says when to ask again after a permit was refused. It is not a
+// reservation, and a pause can also end early.
+func (l *limiter) waitingTime(ctx context.Context, channel string) (d time.Duration, err error) {
+	err = l.db.QueryRow(ctx, `
+		SELECT greatest(next_slot, cooldown_until, circuit_open_until) - clock_timestamp()
+		FROM channel_limits WHERE channel = $1`, channel).Scan(&d)
+	if err != nil {
+		return 0, fmt.Errorf("read waiting time: %w", err)
+	}
+	return min(max(d, time.Millisecond), maxPermitWait), nil
 }
 
 // report tells the limiter how a request ended. It is separate from storing the

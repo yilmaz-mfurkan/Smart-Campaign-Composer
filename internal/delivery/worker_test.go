@@ -27,7 +27,12 @@ type testWorker struct {
 
 func newTestWorker(t *testing.T) *testWorker {
 	t.Helper()
-	server, err := provider.New(context.Background(), testdb.Connect(t, testdb.NewEmpty(t)), provider.Rates{})
+	return newTestWorkerWithFaults(t, provider.Rates{})
+}
+
+func newTestWorkerWithFaults(t *testing.T, rates provider.Rates) *testWorker {
+	t.Helper()
+	server, err := provider.New(context.Background(), testdb.Connect(t, testdb.NewEmpty(t)), rates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +65,8 @@ func (w *testWorker) script(steps string) {
 	}
 }
 
-// wantAtProvider checks what really arrived, instead of what the worker believes.
-func (w *testWorker) wantAtProvider(id string, requests int, accepted bool) {
+// atProvider reports what really arrived, instead of what the worker believes.
+func (w *testWorker) atProvider(id string) (requests int, accepted bool) {
 	w.t.Helper()
 	resp, err := http.Get(w.providerURL + "/admin/keys/" + id)
 	if err != nil {
@@ -75,8 +80,13 @@ func (w *testWorker) wantAtProvider(id string, requests int, accepted bool) {
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		w.t.Fatal(err)
 	}
-	if got.Requests != requests || got.Accepted != accepted {
-		w.t.Errorf("the provider got %d requests, accepted %v, want %d, %v", got.Requests, got.Accepted, requests, accepted)
+	return got.Requests, got.Accepted
+}
+
+func (w *testWorker) wantAtProvider(id string, wantRequests int, wantAccepted bool) {
+	w.t.Helper()
+	if requests, accepted := w.atProvider(id); requests != wantRequests || accepted != wantAccepted {
+		w.t.Errorf("the provider got %d requests, accepted %v, want %d, %v", requests, accepted, wantRequests, wantAccepted)
 	}
 }
 

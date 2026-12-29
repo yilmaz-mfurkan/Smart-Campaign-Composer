@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,10 +15,158 @@ type Worker struct {
 	queue    *queue
 	limiter  *limiter
 	provider *providerClient
+
+	senders       int           // requests at the same time, per channel
+	checkInterval time.Duration // between the periodic checks
+	finishTimeout time.Duration // for running work at shutdown
 }
 
 func NewWorker(db *pgxpool.Pool, providerURL string) *Worker {
-	return &Worker{queue: &queue{db}, limiter: &limiter{db}, provider: newProviderClient(providerURL)}
+	return &Worker{
+		queue:         &queue{db},
+		limiter:       &limiter{db},
+		provider:      newProviderClient(providerURL),
+		senders:       20,
+		checkInterval: time.Second,
+		finishTimeout: 6 * time.Second,
+	}
+}
+
+// Run sends messages until ctx is cancelled. It returns when all running requests
+// are finished and their results are stored.
+//
+// There are two contexts. ctx says "do not start anything new". work belongs to
+// everything that has already started, and ends later.
+func (w *Worker) Run(ctx context.Context) {
+	work, stopWork := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopWork()
+
+	var wg sync.WaitGroup
+	for _, channel := range []string{"sms", "email"} {
+		// Nothing is shared, so a pause in one channel does not stop the other.
+		wg.Go(func() { w.sendChannel(ctx, work, channel) })
+	}
+	wg.Go(func() { w.runChecks(ctx) })
+	finished := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(finished)
+	}()
+
+	<-ctx.Done()
+	select {
+	case <-finished:
+	case <-time.After(w.finishTimeout):
+		// Requests that still run become ambiguous. Storing that has its own limit.
+		stopWork()
+		<-finished
+	}
+}
+
+// sendChannel is the pacer of a channel: one goroutine gets permits and claims
+// messages one after the other, and every request runs in a goroutine of its own.
+func (w *Worker) sendChannel(ctx, work context.Context, channel string) {
+	senders := make(chan struct{}, w.senders)
+	var requests sync.WaitGroup
+	defer requests.Wait()
+	for {
+		// A free sender comes first. A permit and a claim cannot wait for one.
+		select {
+		case senders <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		c, p, found := w.waitForMessage(ctx, work, channel)
+		if !found {
+			return
+		}
+		requests.Go(func() {
+			defer func() { <-senders }()
+			w.deliver(work, c, p)
+		})
+	}
+}
+
+// waitForMessage returns a message that must be sent immediately, or false if ctx
+// was cancelled. While it waits, it holds no database connection.
+func (w *Worker) waitForMessage(ctx, work context.Context, channel string) (c claim, p permit, found bool) {
+	idle := minIdle
+	for ctx.Err() == nil {
+		// Asking first keeps an idle worker from using up permits.
+		due, err := w.queue.hasDue(work, channel)
+		if err == nil && !due {
+			sleep(ctx, idle)
+			idle = min(2*idle, maxIdle)
+			continue
+		}
+		var retryIn time.Duration
+		if err == nil {
+			c, p, found, retryIn, err = w.takeMessage(work, channel)
+		}
+		if err != nil {
+			slog.Error("cannot get the next message", "channel", channel, "error", err)
+			retryIn = errorPause
+		}
+		if found {
+			return c, p, true
+		}
+		sleep(ctx, retryIn)
+	}
+	return claim{}, permit{}, false
+}
+
+// takeMessage makes one try. If the channel may not send yet, retryIn says when to
+// ask again.
+func (w *Worker) takeMessage(ctx context.Context, channel string) (c claim, p permit, found bool, retryIn time.Duration, err error) {
+	p, granted, err := w.limiter.request(ctx, channel)
+	if err != nil {
+		return claim{}, permit{}, false, 0, err
+	}
+	if !granted {
+		retryIn, err = w.limiter.waitingTime(ctx, channel)
+		return claim{}, permit{}, false, retryIn, err
+	}
+	c, found, err = nextMessage(ctx, w.queue, w.limiter, p)
+	return c, p, found, 0, err
+}
+
+// runChecks repeats the periodic checks. They can be cancelled at any time, because
+// each change is one transaction and other workers run them as well.
+func (w *Worker) runChecks(ctx context.Context) {
+	checks := []struct {
+		name string
+		run  func(context.Context) (int, error)
+	}{
+		{"expired leases", w.expireLeases},
+		{"passed deadlines", w.passDeadlines},
+		{"completed campaigns", w.completeCampaigns},
+	}
+	for ctx.Err() == nil {
+		for _, check := range checks {
+			changed, err := check.run(ctx)
+			if err != nil && ctx.Err() == nil {
+				slog.Error("periodic check failed", "check", check.name, "error", err)
+			}
+			if changed > 0 {
+				slog.Info("periodic check", "check", check.name, "changed", changed)
+			}
+		}
+		sleep(ctx, w.checkInterval)
+	}
+}
+
+const (
+	minIdle    = 100 * time.Millisecond
+	maxIdle    = time.Second
+	errorPause = time.Second
+)
+
+// sleep waits, but not longer than ctx.
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-time.After(d):
+	case <-ctx.Done():
+	}
 }
 
 // deliver sends one claimed message and stores what happened.

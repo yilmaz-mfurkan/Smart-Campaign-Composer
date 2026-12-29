@@ -370,23 +370,25 @@ The system guarantees **at most one provider acceptance** per campaign, customer
 
 ### Process structure
 
-Each worker process runs, for **each channel**, one pacer goroutine and a pool of sender goroutines (20 by default, configurable). SMS and email share neither a pacer nor a pool, so a pause in one channel does not stop the other. No database connection is held while waiting.
+Each worker process runs one pacer goroutine for **each channel**. The pacer gets permits and claims messages one after the other. Every HTTP request runs in a goroutine of its own, at most 20 at a time per channel. SMS and email share neither a pacer nor these goroutines, so a pause in one channel does not stop the other. No database connection is held while waiting.
 
 ```mermaid
 flowchart TD
-    idle[Wait for a free sender] --> permit{Permit granted?}
-    permit -->|no| wait[Short wait] --> permit
+    idle[Wait for a free sender] --> due{Message due?}
+    due -->|no| backoff[Idle backoff<br/>100 ms to 1 s] --> due
+    due -->|yes| permit{Permit granted?}
+    permit -->|no| wait[Wait for the next slot<br/>or the end of the pause,<br/>at most 250 ms] --> due
     permit -->|yes| claim[Claim next message<br/>and insert attempt row]
-    claim -->|queue empty| backoff[Idle backoff<br/>100 ms to 1 s] --> idle
+    claim -->|nothing left| due
     claim -->|no consent or<br/>destination changed| skip[Finish without sending] --> claim
     claim -->|claimed| late{Channel paused since, or<br/>permit older than 40 ms?}
-    late -->|yes| release[Record not_sent<br/>and return to pending] --> idle
-    late -->|no| http[HTTP request to provider]
-    http --> result[Store result]
-    result --> idle
+    late -->|yes| release[Record not_sent<br/>and return to pending] --> due
+    late -->|no| http[HTTP request to provider<br/>in its own goroutine]
+    late -.->|pacer continues| idle
+    http --> result[Store result, then<br/>report it to the limiter]
 ```
 
-While idle, the pacer only checks whether work exists and does not request permits.
+A worker with nothing to do only checks whether work exists and does not request permits. A test permit that is not used is always given back.
 
 ### Rate limiter
 
@@ -518,7 +520,7 @@ Workers do not sleep while holding a message. The next attempt time is stored in
 
 ### Periodic checks
 
-Workers run these checks. All of them use conditional updates, so it is safe for several workers to run them at the same time.
+Every worker runs these checks once per second. All of them use conditional updates, so it is safe for several workers to run them at the same time.
 
 | Check | Action |
 |---|---|
@@ -528,7 +530,13 @@ Workers run these checks. All of them use conditional updates, so it is safe for
 
 ### Shutdown
 
-On `SIGTERM` a worker stops requesting permits, lets in-flight requests finish and stores their results before exiting.
+There are two contexts. The first ends on `SIGTERM` and means "do not start anything new". The second belongs to work that has already started.
+
+1. On `SIGTERM` the pacers stop. Running requests continue and store their results.
+2. After 6 seconds the second context ends as well. Requests that still run become ambiguous.
+3. Storing a result always has its own limit of 2 seconds, whatever happened to the other contexts. A `202` that has arrived is therefore not lost because the worker stops.
+
+Together this is shorter than the 10 seconds after which Docker kills the process. If a result still cannot be stored, the lease expires and the message is retried with the same key.
 
 ## 9. Mock provider
 
@@ -818,7 +826,7 @@ flowchart LR
 - `docker compose up` works without a `.env` file and then uses the mock LLM.
 - The API key is read only from `.env`. A key in the host shell is ignored. This needs Docker Compose 2.24 or newer.
 - Only `web` publishes a port, bound to `127.0.0.1`. Until the frontend exists, `api` is published instead, on port 8088 (`API_PORT` in `.env`).
-- Workers wait for the provider at startup. After a restart with pending messages, they would otherwise use up retries while it is still starting.
+- Workers wait for the provider at startup. Without this, sending would start with a few failed connections. They cost no retries, but each one pauses the channel for 5 seconds.
 - `.dockerignore` lists what may enter the build context, not what may not. Secrets and session records are therefore excluded by default.
 - Seeding is skipped when customers already exist. `docker compose down -v` resets the data and refreshes its dates.
 
@@ -828,6 +836,7 @@ flowchart LR
 | Permit tolerance | 40 ms |
 | Sender pool, per process and channel | 20 |
 | Provider HTTP timeout | 5 s |
+| Time for running requests at shutdown | 6 s, plus 2 s to store results |
 | Lease | 15 s |
 | Pause after a failed connection | 5 s |
 | Circuit breaker | Opens after 10 failures in a row, for 30 s |

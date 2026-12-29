@@ -55,6 +55,19 @@ func (q *queue) claim(ctx context.Context, channel string) (c claim, result clai
 	return c, result, nil
 }
 
+// hasDue says whether there is anything to claim, without changing anything.
+func (q *queue) hasDue(ctx context.Context, channel string) (due bool, err error) {
+	condition := func(kind string) string {
+		return `EXISTS (SELECT 1 FROM messages m
+			WHERE m.channel = $1 AND m.status = 'pending' AND m.next_attempt_at <= now() AND ` + kind + `)`
+	}
+	err = q.db.QueryRow(ctx, `SELECT `+condition(dueRetry)+` OR `+condition(newMessage), channel).Scan(&due)
+	if err != nil {
+		return false, fmt.Errorf("look for due messages: %w", err)
+	}
+	return due, nil
+}
+
 func claimNext(ctx context.Context, tx pgx.Tx, channel, kind string) (claim, claimResult, error) {
 	c := claim{channel: channel}
 	var ambiguous, hasConsent, sameDestination bool
