@@ -19,6 +19,7 @@ Add a command here only after running it successfully.
 | `docker compose down -v` | Stop and delete all data |
 | `make test` | Full test suite. Needs only Docker and Make |
 | `make test ARGS="-run Seed -v"` | Extra arguments for `go test`. A pattern with several names needs inner quotes, as shown in the README |
+| `/phase-review [base-commit]` | Evidence report at the end of a phase. Only the owner starts it, in Claude Code |
 
 Planned: `make loadtest`, `make eval`.
 

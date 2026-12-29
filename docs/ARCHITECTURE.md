@@ -898,6 +898,7 @@ evals/              briefs, expected results, recorded runs
 web/                Vue application
 docs/               this document
 AGENTS.md           working rules for AI agents and developers
+.claude/            permission rules and the phase review for Claude Code
 ai-sessions/        raw AI session records
 ```
 
