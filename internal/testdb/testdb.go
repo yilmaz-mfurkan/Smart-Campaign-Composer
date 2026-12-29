@@ -47,7 +47,14 @@ func NewEmpty(t *testing.T) string {
 // Connect opens a pool that is closed when the test ends.
 func Connect(t *testing.T, databaseURL string) *pgxpool.Pool {
 	t.Helper()
-	pool, err := pgxpool.New(context.Background(), databaseURL)
+	config, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		t.Fatalf("testdb: %v", err)
+	}
+	// Enough for the parallel calls of a test on any machine. The default
+	// depends on the number of CPUs.
+	config.MaxConns = 20
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
 		t.Fatalf("testdb: connect: %v", err)
 	}

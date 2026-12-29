@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -28,13 +27,7 @@ type testProvider struct {
 
 func newTestProvider(t *testing.T) *testProvider {
 	t.Helper()
-	return startTestProvider(t, connect(t, testdb.NewEmpty(t)))
-}
-
-// connect opens a pool that is large enough for all parallel requests of a test.
-func connect(t *testing.T, databaseURL string) *pgxpool.Pool {
-	t.Helper()
-	return testdb.Connect(t, databaseURL+"?pool_max_conns=12")
+	return startTestProvider(t, testdb.Connect(t, testdb.NewEmpty(t)))
 }
 
 func startTestProvider(t *testing.T, db *pgxpool.Pool) *testProvider {
@@ -131,52 +124,15 @@ func sms(body string) message {
 	return message{CampaignID: "campaign-1", Channel: "sms", To: "+905000000001", Body: body}
 }
 
-// sendTogether sends the messages under one key and makes sure that they really
-// overlap. Starting goroutines together is not enough: the first request can be
-// finished before the second one reaches the database.
-//
-// A lock on the table lets every request read but not insert. It is released once
-// all of them are waiting to insert.
+// sendTogether sends the messages under one key. The lock lets every request
+// read but not insert, so all of them reach the INSERT before one succeeds.
 func (p *testProvider) sendTogether(key string, messages []message) []response {
 	p.t.Helper()
-	ctx := context.Background()
-	tx, err := p.db.Begin(ctx)
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `LOCK TABLE accepted_messages IN SHARE MODE`); err != nil {
-		p.t.Fatal(err)
-	}
-
 	responses := make([]response, len(messages))
-	var wg sync.WaitGroup
-	for i, m := range messages {
-		wg.Go(func() { responses[i] = p.send(key, m) })
-	}
-	waitFor(p.t, "all requests to reach the INSERT", func() bool {
-		// Not inside tx: a transaction only sees the activity of its first look.
-		var waiting int
-		err := p.db.QueryRow(ctx, `
-			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
-		return err == nil && waiting == len(messages)
+	testdb.Overlap(p.t, p.db, `LOCK TABLE accepted_messages IN SHARE MODE`, len(messages), func(i int) {
+		responses[i] = p.send(key, messages[i])
 	})
-	if err := tx.Commit(ctx); err != nil {
-		p.t.Error(err)
-	}
-	wg.Wait()
 	return responses
-}
-
-func waitFor(t *testing.T, what string, condition func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !condition(); {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
 }
 
 // parallel calls f n times in parallel and waits for all of them.
@@ -233,7 +189,7 @@ func TestSameKeyWithTwoPayloadsAtTheSameTime(t *testing.T) {
 
 // Keys held in memory would be lost here, and the message accepted again.
 func TestKeysSurviveRestart(t *testing.T) {
-	db := connect(t, testdb.NewEmpty(t))
+	db := testdb.Connect(t, testdb.NewEmpty(t))
 	before := startTestProvider(t, db)
 	first := before.send("key-1", sms("hello"))
 	before.wantStatus(first, http.StatusAccepted)

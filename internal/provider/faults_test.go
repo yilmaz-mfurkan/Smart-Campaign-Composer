@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/testdb"
 )
 
 var (
@@ -168,7 +170,7 @@ func TestAcceptanceContinuesAfterClientDisconnects(t *testing.T) {
 	<-(<-requests).Done()
 	release()
 
-	waitFor(t, "the acceptance", func() bool {
+	testdb.WaitFor(t, "the acceptance", func() bool {
 		var count int
 		err := p.db.QueryRow(context.Background(), `SELECT count(*) FROM accepted_messages`).Scan(&count)
 		return err == nil && count == 1
