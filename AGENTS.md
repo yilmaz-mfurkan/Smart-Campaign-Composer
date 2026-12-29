@@ -44,6 +44,7 @@ Breaking one of these is a bug even if all tests pass.
 - The message ID is the idempotency key and never changes. Neither does the payload.
 - An unknown result is never recorded as `failed` or `skipped`. A later `503` or `429` does not make an ambiguous message unambiguous.
 - A result is written only if `claim_no` still matches.
+- A result changes the circuit breaker only if `circuit_no` still matches. A test permit that is not used is given back.
 - `internal/delivery` never imports `internal/llm`. `internal/provider` imports no other internal package.
 
 **Logging**

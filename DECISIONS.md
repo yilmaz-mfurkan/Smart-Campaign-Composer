@@ -49,7 +49,7 @@ This document explains **why** the system is designed this way. How it works is 
 
 **Why:** Campaigns do not need bursts. Asking only when ready means there is nothing to undo when a channel pauses, and a message is claimed only just before it is sent, so its lease can be short. The pacer reduces contention from the number of senders to the number of processes.
 
-**Trade-off:** Real throughput will be somewhat below 95 per second, because each permit is picked up slightly late. The limit is a ceiling, not a target. The limiter sits behind a small interface, so it can be replaced alone. Contention and throughput will be measured with `make loadtest` and recorded here.
+**Trade-off:** Real throughput will be somewhat below 95 per second, because each permit is picked up slightly late. The limit is a ceiling, not a target. The limiter is one small type with three methods, so it can be replaced alone. Contention and throughput will be measured with `make loadtest` and recorded here.
 
 ### 3. Permits expire after 40 ms
 
@@ -119,6 +119,26 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 **Why not re-check the segment as well?** Consent is a hard rule, while segment membership is about relevance. A late cart reminder is annoying but not a violation. If scheduled sending is added, the time between approval and sending grows from minutes to hours and this should be reconsidered.
 
 **Ambiguous history is kept:** If consent is withdrawn while an earlier attempt is ambiguous, we stop sending but record `unknown`, not `skipped`. We never assume the result of an attempt we could not observe.
+
+### 22. A circuit breaker protects the retry budget
+
+**Decision:** After 10 failures in a row (`503` or an ambiguous result), a channel pauses for 30 seconds. Then one test request decides whether it resumes. If no connection can be opened, the channel pauses for 5 seconds and no budget is used.
+
+**Why:** Without it, an outage uses up the retries of every message. Simulated with 5,000 messages in one channel:
+
+| Outage | No breaker | Everybody resumes after the pause | One test request |
+|---|---|---|---|
+| `503`, 25 minutes | 4,525 lost | 18 lost, 259 requests | 0 lost, 63 requests |
+| Timeouts, 25 minutes | 924 lost | 119 lost, 1,729 requests | 0 lost, 91 requests |
+
+| Alternative | Why not |
+|---|---|
+| Only a larger retry budget | Longer outages still use it up |
+| Breaker in the memory of each worker | Every worker would have to find out by itself, and each would send its own test request |
+
+**Late results:** Up to 40 requests can be in flight when the circuit opens. A number on each permit shows whether its result is still current. This is the same idea as `claim_no` for messages.
+
+**Trade-off:** Three more columns and one more rule to explain. After the provider recovers, it can take up to about 30 seconds until sending resumes.
 
 ## Audience and approval
 

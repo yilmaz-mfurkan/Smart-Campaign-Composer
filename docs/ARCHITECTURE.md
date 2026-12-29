@@ -394,16 +394,48 @@ One row per channel in `channel_limits`. A returned row means the permit was gra
 
 ```sql
 UPDATE channel_limits
-SET next_slot = clock_timestamp() + interval '10.526 ms'   -- 95 per second
+SET next_slot = clock_timestamp() + interval '10.526 ms',   -- 95 per second
+    circuit_no = circuit_no + CASE WHEN consecutive_failures >= 10 THEN 1 ELSE 0 END,
+    circuit_open_until = CASE WHEN consecutive_failures >= 10
+                              THEN clock_timestamp() + interval '10 seconds' END
 WHERE channel = $1
   AND next_slot <= clock_timestamp()
   AND (cooldown_until IS NULL OR cooldown_until <= clock_timestamp())
-RETURNING channel;
+  AND (circuit_open_until IS NULL OR circuit_open_until <= clock_timestamp())
+RETURNING circuit_no, consecutive_failures >= 10;           -- is it a test request?
 ```
 
 - Every HTTP request needs a permit, including retries.
 - A permit must be used within 40 ms, measured on the worker's monotonic clock from just before the permit query. Slow database responses use up part of that allowance.
 - The permit query runs in its own short transaction, separate from claiming.
+
+### Circuit breaker
+
+It pauses a channel when the provider stops working, so that an outage does not use up the retry budget of every message.
+
+```mermaid
+stateDiagram-v2
+    [*] --> closed
+    closed --> open: 10 failures in a row
+    open --> half_open: 30 seconds passed
+    half_open --> closed: test request got a clear answer
+    half_open --> open: test request failed
+    half_open --> half_open: test permit given back, or no result within 10 seconds
+```
+
+| Attempt outcome | Effect on the channel |
+|---|---|
+| `accepted`, `rejected`, `key_conflict` | Clear answer. The failure count goes back to 0 and the circuit closes |
+| `rate_limited` | Same, and the channel pauses for `Retry-After` |
+| `temporary_error`, `ambiguous` | One more failure in a row |
+| `connection_failed` | The channel pauses for 5 seconds. It counts as a failure only for the test request |
+| `not_sent` | A test permit is given back |
+
+- **There is no state column.** The state follows from `consecutive_failures` and `circuit_open_until`, so the two cannot contradict each other.
+- **One test request.** The update that grants the test permit also blocks the channel for 10 seconds, so only one worker can get it. The 10 seconds matter only if that worker crashes.
+- **Unused test permits are given back**, for example when no message is due, consent was withdrawn or the permit expired. The next request can then be the test immediately.
+- **Late results do not count.** `circuit_no` increases when the circuit opens and when a test starts. A result changes the circuit only if its permit has the current number. The result of the message itself is always stored, and a late `429` still pauses the channel, because `Retry-After` is an instruction from the provider.
+- `cooldown_until` is separate, so closing the circuit cannot cancel the pause of a `429`.
 
 ### Claiming
 
@@ -792,6 +824,8 @@ flowchart LR
 | Sender pool, per process and channel | 20 |
 | Provider HTTP timeout | 5 s |
 | Lease | 15 s |
+| Pause after a failed connection | 5 s |
+| Circuit breaker | Opens after 10 failures in a row, for 30 s |
 | Retry budget | 10 failures |
 | Retry deadline | 30 min |
 | Snapshot validity | 15 min |
@@ -835,6 +869,9 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | Worker frozen past its lease, then resumed | No burst and no overwritten result |
 | 429 in both `Retry-After` formats | The channel waits, the other channel continues |
 | Several 429 responses at the same time with different `Retry-After` values | The channel resumes after the latest one. Waits are not added together, and no retry budget is used |
+| Many workers ask for a permit when the circuit breaker's pause ends | Exactly one test request |
+| Late result from before the circuit opened | The message is updated, the circuit is not |
+| Test permit with nothing to send | The next request can be the test immediately |
 | Consent withdrawn or destination changed after approval | `skipped`, and the provider receives no request |
 | Consent withdrawn after an ambiguous attempt | No second request. The message ends as `unknown` with reason `no_consent` |
 | Retry deadline passed, periodic check not run yet | The message is not claimed |
@@ -885,7 +922,7 @@ internal/
   segment/          rule validation and SQL building
   content/          limits, variables, offer checks
   llm/              shared interface, Claude client, mock
-  delivery/         pacer, claiming, retries, periodic checks
+  delivery/         pacer, claiming, limiter, retries, periodic checks
   httpapi/          handlers and SSE
   provider/         mock provider
   database/         applying migrations
@@ -911,6 +948,8 @@ Dependency rules: `delivery` never imports `llm`, and `provider` imports no othe
 
 - **"Sent" means accepted by the provider, not delivered**, and avoiding duplicates depends on the provider's idempotency support. See [Delivery guarantee](#delivery-guarantee).
 - **The rate limit is not an absolute guarantee at the provider.** A worker can freeze after its last check, and the network can bunch requests together. The provider's 429 response is the backstop.
+- **A long provider outage still costs messages.** Messages already tried end at their 30-minute deadline. The circuit breaker keeps that to a few, because it sends only test requests during the outage.
+- **After the provider recovers, sending can take up to about 30 seconds to resume.**
 - **Consent has a gap of milliseconds** between the check and the request.
 - **A customer who purchases after the snapshot may still get the message.** Only consent and destination are checked again.
 - **Any purchase after a cart addition counts as completing the cart.** Products are not matched.
