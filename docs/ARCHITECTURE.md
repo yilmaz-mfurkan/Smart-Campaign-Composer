@@ -191,6 +191,8 @@ Partial text is streamed to the UI as a draft. Validation runs on the complete t
 
 Every generation has a `generation_id`. A result is stored only if that ID is still current for the channel, so a slow, outdated generation cannot replace a newer one. Starting a new generation also cancels the previous call to save tokens.
 
+Analysis is protected in the same way by `campaigns.current_analysis_id`. Without it, an analysis that timed out could finish after a retry and replace the newer result.
+
 ### Valid output is not the same as correct output
 
 Validation answers three different questions, and code can answer only the first two:
@@ -565,8 +567,10 @@ erDiagram
         int intent_version
         text_array channels
         jsonb dialog "questions, answers, assumptions"
+        uuid current_analysis_id
         bigint current_snapshot_id
         jsonb approved_payload
+        timestamptz created_at
         timestamptz approved_at
         timestamptz completed_at
     }
@@ -590,6 +594,7 @@ erDiagram
         text provider
         text model
         text status
+        timestamptz started_at
         int input_tokens
         int output_tokens
         int first_text_ms
@@ -662,6 +667,8 @@ Phone and email are normalized before they are stored. Seed data has 5,000 custo
 | Segment queries | `customers (city)`, `customer_events (customer_id, type, occurred_at)` |
 
 The queue indexes are partial, so finished messages do not slow down claiming.
+
+The database also enforces that a message has a lease exactly while it is `sending`, because recovery finds interrupted messages by their lease. The two `channel_limits` rows are created by a migration and not by the seed, because sending would silently stop without them.
 
 The provider uses a separate database and database user. `CONNECT` is revoked from `PUBLIC` on both databases, so neither service can reach the other's data. An init script of the Postgres container (`deploy/postgres/init.sh`) creates both databases and users when the data volume is empty.
 

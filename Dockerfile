@@ -10,6 +10,8 @@ RUN go mod download
 # detector needs a C compiler.
 FROM deps AS test
 ENV GOPROXY=off
-# Compile the standard library once, so that a code change does not repeat it.
-RUN go build -race std
+# Compile the standard library and the dependencies once, so that a code change
+# does not repeat it.
+RUN go build -race std github.com/jackc/pgx/v5/pgxpool github.com/jackc/pgx/v5/stdlib \
+    github.com/pressly/goose/v3
 COPY . .
