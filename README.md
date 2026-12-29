@@ -1,0 +1,49 @@
+# Smart Campaign Composer
+
+A marketer describes a campaign in plain language. An LLM proposes the audience and writes the SMS and email text, the marketer reviews and approves, and the system sends the messages through a mock provider and shows progress live.
+
+> **Status:** the foundation is ready: databases, schema, demo data, health checks and tests. The programs do not have campaign features yet.
+
+## Run
+
+Needs Docker with Compose 2.24 or newer. No configuration is required.
+
+```bash
+docker compose up --build
+```
+
+The API is then available at <http://localhost:8088>:
+
+| Address | Answers |
+|---|---|
+| `/healthz` | Is the process running? |
+| `/readyz` | Can it reach its database? |
+
+To change the port or use Claude instead of the mock LLM, copy `.env.example` to `.env` and edit it. The Claude key is read only from that file, never from your shell.
+
+`docker compose down` keeps the data. To start again with fresh demo data, whose dates are relative to the first start, delete the volume:
+
+```bash
+docker compose down -v
+```
+
+## Test
+
+Needs Docker and Make. The tests use their own containers, so the application can keep running. The first run downloads images and Go modules, and the tests themselves run without internet access.
+
+```bash
+make test
+```
+
+To run some of the tests, pass arguments for `go test`:
+
+```bash
+make test ARGS="-run 'Isolation|Seed' -v"
+```
+
+## Documents
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system works
+- [DECISIONS.md](DECISIONS.md): why it works that way
+- [AGENTS.md](AGENTS.md): working rules for AI agents and developers
+- [ai-sessions/](ai-sessions/README.md): records of the AI sessions

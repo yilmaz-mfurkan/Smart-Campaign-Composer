@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phase 1 (foundation) is in progress.** Update this line as the project grows.
+**Current state: phase 1 (foundation) is built and waiting for review. The programs only have health checks.** Update this line as the project grows.
 
 ## Read first
 
@@ -15,10 +15,12 @@ Add a command here only after running it successfully.
 
 | Command | Purpose |
 |---|---|
+| `docker compose up --build` | Run everything. The API is on <http://localhost:8088> |
+| `docker compose down -v` | Stop and delete all data |
 | `make test` | Full test suite. Needs only Docker and Make |
-| `make test ARGS="-run NoInternet -v"` | Extra arguments for `go test` |
+| `make test ARGS="-run 'Isolation\|Seed' -v"` | Extra arguments for `go test`. Quote a pattern that contains `\|` |
 
-Planned: `docker compose up`, `make loadtest`, `make eval`.
+Planned: `make loadtest`, `make eval`.
 
 ## Rules that must not be broken
 

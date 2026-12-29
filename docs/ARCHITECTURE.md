@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: planned architecture.** Nothing described here is implemented yet. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -733,12 +733,15 @@ flowchart LR
     postgres -->|healthy| provider
     setup -->|completed| api
     setup -->|completed| worker[worker x2]
+    provider -->|healthy| worker
     api --> web
 ```
 
 - `docker compose up` works without a `.env` file and then uses the mock LLM.
 - The API key is read only from `.env`. A key in the host shell is ignored. This needs Docker Compose 2.24 or newer.
-- Only `web` publishes a port, bound to `127.0.0.1`. Until the frontend exists, `api` is published instead.
+- Only `web` publishes a port, bound to `127.0.0.1`. Until the frontend exists, `api` is published instead, on port 8088 (`API_PORT` in `.env`).
+- Workers wait for the provider at startup. After a restart with pending messages, they would otherwise use up retries while it is still starting.
+- `.dockerignore` lists what may enter the build context, not what may not. Secrets and session records are therefore excluded by default.
 - Seeding is skipped when customers already exist. `docker compose down -v` resets the data and refreshes its dates.
 
 | Setting | Default |
@@ -759,7 +762,7 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 
 ## 14. Testing strategy
 
-`make test` needs only Docker. It uses its own Compose project, a temporary database and a network without internet access, always uses the mock LLM, and cleans up after itself.
+`make test` needs only Docker. It uses its own Compose project, a temporary database and a network without internet access, always uses the mock LLM, and cleans up after itself. Building the test image for the first time downloads images and Go modules. Before the Go tests, it checks the Docker build context and where the Claude key can come from.
 
 | Layer | Covers |
 |---|---|
@@ -840,7 +843,14 @@ internal/
   delivery/         pacer, claiming, retries, periodic checks
   httpapi/          handlers and SSE
   provider/         mock provider
-migrations/         SQL migrations
+  database/         applying migrations
+  seed/             demo customers and edge cases
+  service/          health checks, configuration and shutdown
+  systemtest/       tests of the environment, such as database isolation
+  testdb/           one database per integration test
+migrations/         SQL migrations of the application database
+deploy/postgres/    creates the databases and users
+scripts/            test runner and configuration checks
 api/openapi.yaml    API contract
 evals/              briefs, expected results, recorded runs
 web/                Vue application
