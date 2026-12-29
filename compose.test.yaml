@@ -22,7 +22,8 @@ services:
     networks: [isolated]
 
   tests:
-    image: smart-campaign-composer-tests
+    # No fixed image name. Compose then names the image after the project, so
+    # parallel runs from different commits cannot execute each other's code.
     build:
       context: .
       target: test
