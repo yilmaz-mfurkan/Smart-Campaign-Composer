@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -31,7 +32,11 @@ func (p *testProvider) blockDelays() (started chan struct{}, release func()) {
 		started <- struct{}{}
 		<-released
 	}
-	return started, func() { close(released) }
+	release = sync.OnceFunc(func() { close(released) })
+	// Also when the test fails early. Otherwise closing the test server would
+	// wait forever for the blocked request.
+	p.t.Cleanup(release)
+	return started, release
 }
 
 func (p *testProvider) wantStatuses(key string, want ...int) {
