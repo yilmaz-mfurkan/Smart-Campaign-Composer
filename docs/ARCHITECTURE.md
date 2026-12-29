@@ -434,6 +434,7 @@ stateDiagram-v2
 - **There is no state column.** The state follows from `consecutive_failures` and `circuit_open_until`, so the two cannot contradict each other.
 - **One test request.** The update that grants the test permit also blocks the channel for 10 seconds, so only one worker can get it. The 10 seconds matter only if that worker crashes.
 - **Unused test permits are given back**, for example when no message is due, consent was withdrawn or the permit expired. The next request can then be the test immediately.
+- **Cleanup has its own 2-second limit.** It still returns the message and the permit when the work itself was cancelled. If the database does not answer, the lease and the 10 seconds cover it.
 - **Late results do not count.** `circuit_no` increases when the circuit opens and when a test starts. A result changes the circuit only if its permit has the current number. The result of the message itself is always stored. A late `429` is the only exception: it still pauses the channel, because `Retry-After` is an instruction from the provider.
 - **The channel is checked again after the claim**, right before sending. If it was paused or the circuit changed since the permit was granted, the message goes back to the queue as `not_sent`. A request can still leave in the moment between this check and the pause.
 - `cooldown_until` is separate, so closing the circuit cannot cancel the pause of a `429`.

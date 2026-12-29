@@ -2,6 +2,8 @@ package delivery
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -209,13 +211,7 @@ func TestChannelIsCheckedAgainAfterTheClaim(t *testing.T) {
 				}
 				done <- found
 			}()
-			testdb.WaitFor(t, "the claim to wait for the lock", func() bool {
-				var waiting int
-				err := q.db.QueryRow(ctx, `
-					SELECT count(*) FROM pg_stat_activity
-					WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
-				return err == nil && waiting == 1
-			})
+			q.waitForLock()
 			tt.change(l, earlier)
 			tx.Rollback(ctx)
 
@@ -252,4 +248,96 @@ func TestMessageReturnsToTheQueueIfTheCheckFails(t *testing.T) {
 	}
 	n.wantMessage(id, "pending", "")
 	n.wantAttempts(id, "not_sent")
+}
+
+// The worker stops, or its time is up, while a message is being prepared. The
+// cleanup still has to reach the database. Otherwise the message would stay
+// `sending`, and later count as ambiguous although nothing was sent.
+func TestCleanupWorksAfterCancellation(t *testing.T) {
+	tests := []struct {
+		name, lock string // what the cancelled query is waiting for
+		attempts   []string
+	}{
+		{"during the claim", `LOCK TABLE messages IN SHARE MODE`, nil},
+		{"during the check", `LOCK TABLE channel_limits IN ACCESS EXCLUSIVE MODE`, []string{"not_sent"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := newNextTest(t)
+			id := n.add(1, "sms")
+			err := n.cancelWhileWaiting(n.testPermit(), tt.lock, func(unlock func(), _ <-chan error) { unlock() })
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("got error %v, want the cancellation", err)
+			}
+			n.wantMessage(id, "pending", "")
+			n.wantAttempts(id, tt.attempts...)
+			n.testPermit() // the permit was given back
+		})
+	}
+}
+
+// The database is frozen. The worker must still be able to stop.
+func TestCleanupHasATimeLimit(t *testing.T) {
+	n := newNextTest(t)
+	id := n.add(1, "sms")
+	n.cancelWhileWaiting(n.testPermit(), `LOCK TABLE channel_limits IN ACCESS EXCLUSIVE MODE`,
+		func(unlock func(), done <-chan error) {
+			defer unlock()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("got error %v, want a cleanup that ran out of time", err)
+				}
+			case <-time.After(3 * cleanupTimeout):
+				t.Error("the cleanup is still waiting")
+			}
+		})
+	n.wantMessage(id, "pending", "") // this part of the cleanup was possible
+}
+
+// cancelWhileWaiting cancels nextMessage while it waits for the lock. Then it calls
+// after, which must unlock. done receives the error of nextMessage.
+func (n *nextTest) cancelWhileWaiting(p permit, lock string, after func(unlock func(), done <-chan error)) error {
+	n.t.Helper()
+	tx, err := n.db.Begin(context.Background())
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	unlock := sync.OnceFunc(func() { tx.Rollback(context.Background()) })
+	defer unlock()
+	if _, err := tx.Exec(context.Background(), lock); err != nil {
+		n.t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var result error
+	done := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, found, err := nextMessage(ctx, n.queue, n.limits.limiter, p)
+		if found {
+			n.t.Error("got a message after the cancellation")
+		}
+		result = err
+		done <- err
+	}()
+	n.waitForLock()
+	cancel()
+	after(unlock, done)
+	<-finished
+	return result
+}
+
+// waitForLock waits until one query is blocked by a lock.
+func (q *testQueue) waitForLock() {
+	q.t.Helper()
+	testdb.WaitFor(q.t, "a query to wait for the lock", func() bool {
+		var waiting int
+		err := q.db.QueryRow(context.Background(), `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+		return err == nil && waiting == 1
+	})
 }
