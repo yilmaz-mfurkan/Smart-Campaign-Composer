@@ -2,7 +2,7 @@
 
 A marketer describes a campaign in plain language. An LLM proposes the audience and writes the SMS and email text, the marketer reviews and approves, and the system sends the messages through a mock provider and shows progress live.
 
-> **Status:** the foundation is ready: databases, schema, demo data, health checks and tests. The programs do not have campaign features yet.
+> **Status:** the foundation and the mock provider are ready. There are no campaign features yet, and nothing sends messages to the provider.
 
 ## Run
 
@@ -32,6 +32,18 @@ docker compose down && docker compose up --build
 ```bash
 docker compose down -v
 ```
+
+## Mock provider
+
+It simulates a vendor that sometimes fails: errors, dropped connections, delays and rate limiting. The rates are in `.env.example`. How it behaves is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#9-mock-provider).
+
+It is reachable only inside the Compose network. To call it by hand, open a shell there:
+
+```bash
+docker run --rm -it --network smart-campaign-composer_default golang:1.27.5-bookworm bash
+```
+
+For example, `curl http://provider:8080/admin/report` shows what really arrived.
 
 ## Test
 

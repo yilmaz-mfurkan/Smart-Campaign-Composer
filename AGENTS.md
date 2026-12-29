@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phase 1 (foundation) is complete, phase 2 (mock provider) is in progress. `api` and `worker` only have health checks.** Update this line as the project grows.
+**Current state: phase 1 (foundation) is complete, phase 2 (mock provider) is built and waiting for review. `api` and `worker` only have health checks.** Update this line as the project grows.
 
 ## Read first
 
