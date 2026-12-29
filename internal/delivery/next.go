@@ -3,12 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
-	"time"
 )
-
-// cleanupTimeout keeps shutdown short if the database does not answer. A cleanup
-// that fails is covered by the lease and by testFor.
-const cleanupTimeout = 2 * time.Second
 
 // nextMessage finds a message to send with this permit. It returns false if there
 // is nothing to send. The permit has then been given back.
@@ -31,7 +26,7 @@ func nextMessage(ctx context.Context, q *queue, l *limiter, p permit) (c claim, 
 
 	// Nothing will be sent. If ctx was cancelled, the cleanup would fail as well, so
 	// it gets its own context.
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	cleanup, cancel := cleanupContext(ctx)
 	defer cancel()
 	if result == claimed {
 		_, saveErr := q.save(cleanup, c, Result{Outcome: NotSent})

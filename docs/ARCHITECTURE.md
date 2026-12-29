@@ -869,6 +869,8 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | First request delayed before acceptance, second request with the same key accepted, then the first continues | One accepted message |
 | Client disconnects while its request is delayed | The provider still accepts the message, and a retry gets `200` |
 | `503` after an ambiguous attempt | The message stays ambiguous |
+| Worker stopped after a `202` arrived, before it is stored | The message is `sent`, after one request |
+| `400` after an ambiguous attempt | The message ends as `unknown` |
 | Every response lost until the budget is used | One accepted message, and the message ends as `unknown` |
 | Worker killed after acceptance, before storing the result | 2 requests, 1 acceptance. Attempts are `lease_expired`, then `accepted` |
 | Worker frozen past its lease, then resumed | No burst and no overwritten result |

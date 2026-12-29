@@ -1,0 +1,269 @@
+package delivery
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/provider"
+	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/testdb"
+)
+
+// testWorker is a worker with the real mock provider, which has its own database.
+type testWorker struct {
+	*testQueue
+	limits      *testLimiter
+	worker      *Worker
+	providerURL string
+	recipient   string // of customer 1
+}
+
+func newTestWorker(t *testing.T) *testWorker {
+	t.Helper()
+	server, err := provider.New(context.Background(), testdb.Connect(t, testdb.NewEmpty(t)), provider.Rates{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	server.AddRoutes(mux)
+	httpServer := httptest.NewServer(mux)
+	t.Cleanup(httpServer.Close)
+
+	q := newTestQueue(t)
+	w := NewWorker(q.db, httpServer.URL)
+	t.Cleanup(w.provider.http.CloseIdleConnections)
+	return &testWorker{q, &testLimiter{t, q.db, w.limiter}, w, httpServer.URL, "+905000000001"}
+}
+
+// script decides what goes wrong with the next requests to customer 1.
+func (w *testWorker) script(steps string) {
+	w.t.Helper()
+	body := `{"recipient":"` + w.recipient + `","steps":[` + steps + `]}`
+	req, err := http.NewRequest("PUT", w.providerURL+"/admin/scripts", strings.NewReader(body))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		w.t.Fatalf("the provider refused the script: %s", resp.Status)
+	}
+}
+
+// wantAtProvider checks what really arrived, instead of what the worker believes.
+func (w *testWorker) wantAtProvider(id string, requests int, accepted bool) {
+	w.t.Helper()
+	resp, err := http.Get(w.providerURL + "/admin/keys/" + id)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got struct {
+		Requests int
+		Accepted bool
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		w.t.Fatal(err)
+	}
+	if got.Requests != requests || got.Accepted != accepted {
+		w.t.Errorf("the provider got %d requests, accepted %v, want %d, %v", got.Requests, got.Accepted, requests, accepted)
+	}
+}
+
+// prepare claims the next sms, whatever its waiting time.
+func (w *testWorker) prepare() (claim, permit) {
+	w.t.Helper()
+	w.exec(`UPDATE messages SET next_attempt_at = now() WHERE status = 'pending'`)
+	p := w.limits.mustGet("sms")
+	p.requestedAt = time.Now().Add(time.Minute)
+	c, found, err := nextMessage(context.Background(), w.queue, w.worker.limiter, p)
+	if err != nil || !found {
+		w.t.Fatalf("got found %v, error %v, want a message", found, err)
+	}
+	return c, p
+}
+
+func (w *testWorker) deliver(times int) {
+	w.t.Helper()
+	for range times {
+		c, p := w.prepare()
+		w.worker.deliver(context.Background(), c, p)
+	}
+}
+
+const (
+	lostBefore = `{"before":{"fault":"drop"}}`
+	lostAfter  = `{"after":{"fault":"drop"}}`
+	refused    = `{"before":{"fault":"503"}}`
+	rejected   = `{"before":{"fault":"400"}}`
+	normal     = `{}`
+)
+
+func TestDeliver(t *testing.T) {
+	repeat := func(step string, n int) string { return strings.Repeat(step+",", n-1) + step }
+	tests := []struct {
+		name, script   string
+		attempts       int
+		status, reason string
+		accepted       bool
+	}{
+		{"accepted", normal, 1, "sent", "", true},
+		{"rejected", rejected, 1, "failed", "rejected", false},
+		{"503, then accepted", refused + "," + normal, 2, "sent", "", true},
+		{"lost before acceptance", lostBefore + "," + normal, 2, "sent", "", true},
+		{"lost after acceptance", lostAfter + "," + normal, 2, "sent", "", true},
+		{"503 until the budget is used", repeat(refused, 10), 10, "failed", "retries_exhausted", false},
+
+		// We cannot know, so we must not say that it failed.
+		{"accepted and lost, then rejected", lostAfter + "," + rejected, 2, "unknown", "rejected", true},
+		{"accepted and lost, then 503 until the budget is used", lostAfter + "," + repeat(refused, 9), 10, "unknown", "retries_exhausted", true},
+		{"every response lost", repeat(lostAfter, 10), 10, "unknown", "retries_exhausted", true},
+		{"no request ever arrived", repeat(lostBefore, 10), 10, "unknown", "retries_exhausted", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newTestWorker(t)
+			id := w.add(1, "sms")
+			w.script(tt.script)
+			w.deliver(tt.attempts)
+			w.wantMessage(id, tt.status, tt.reason)
+			w.wantAtProvider(id, tt.attempts, tt.accepted)
+		})
+	}
+}
+
+func TestDeliverReportsToTheLimiter(t *testing.T) {
+	w := newTestWorker(t)
+	w.add(1, "sms")
+	w.script(`{"before":{"fault":"429"},"retry_after":"20"}`)
+	w.deliver(1)
+	w.limits.pass(15 * time.Second)
+	w.limits.wantBlocked("sms")
+	w.limits.pass(5 * time.Second)
+	w.deliver(1)
+	w.wantAttempts(w.onlyMessage(), "rate_limited", "accepted")
+}
+
+func (q *testQueue) onlyMessage() (id string) {
+	q.t.Helper()
+	q.scan(`SELECT id FROM messages`, nil, &id)
+	return id
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The provider has accepted the message and we know it. If the worker stops now,
+// that knowledge must not be lost.
+func TestSuccessIsStoredAfterCancellation(t *testing.T) {
+	t.Run("before storing starts", func(t *testing.T) {
+		w := newTestWorker(t)
+		id := w.add(1, "sms")
+		w.limits.halfOpen() // the result must reach the limiter as well
+		c, p := w.prepare()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		real := w.worker.provider.http.Transport
+		w.worker.provider.http.Transport = roundTripper(func(r *http.Request) (*http.Response, error) {
+			resp, err := real.RoundTrip(r)
+			cancel()
+			return resp, err
+		})
+		w.worker.deliver(ctx, c, p)
+		w.wantMessage(id, "sent", "")
+		w.wantAttempts(id, "accepted")
+		w.wantAtProvider(id, 1, true)
+		if p := w.limits.mustGet("sms"); p.test {
+			t.Error("the circuit is still half open")
+		}
+	})
+	t.Run("while storing", func(t *testing.T) {
+		w := newTestWorker(t)
+		id := w.add(1, "sms")
+		c, p := w.prepare()
+		tx, err := w.db.Begin(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+		if _, err := tx.Exec(context.Background(), `SELECT 1 FROM messages FOR UPDATE`); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var wg sync.WaitGroup
+		wg.Go(func() { w.worker.deliver(ctx, c, p) })
+		w.waitForLock()
+		cancel()
+		tx.Rollback(context.Background())
+		wg.Wait()
+		w.wantMessage(id, "sent", "")
+		w.wantAttempts(id, "accepted")
+	})
+}
+
+// We stopped waiting for the answer. The provider still accepts the message.
+func TestCancelledRequestIsAmbiguous(t *testing.T) {
+	w := newTestWorker(t)
+	id := w.add(1, "sms")
+	w.script(`{"before":{"delay_ms":300}}`)
+	c, p := w.prepare()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	w.worker.deliver(ctx, c, p)
+	w.wantMessage(id, "pending", "")
+	w.wantAttempts(id, "ambiguous")
+
+	w.deliver(1)
+	w.wantMessage(id, "sent", "")
+	w.wantAttempts(id, "ambiguous", "accepted")
+	w.wantAtProvider(id, 2, true)
+}
+
+func TestLogsContainNoCustomerData(t *testing.T) {
+	var logs bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(before)
+
+	w := newTestWorker(t)
+	id := w.add(1, "sms")
+	w.exec(`UPDATE messages SET body = 'secret text'`)
+	w.script(strings.Join([]string{lostAfter, refused, `{"before":{"fault":"429"},"retry_after":"1"}`}, ","))
+	for range 3 {
+		w.limits.pass(time.Minute)
+		w.deliver(1)
+	}
+	// The same key with a different text is a bug, and somebody has to look at it.
+	w.exec(`UPDATE messages SET body = 'other secret text'`)
+	w.limits.pass(time.Minute)
+	w.deliver(1)
+	w.wantMessage(id, "unknown", "key_conflict")
+	// A result that comes too late is discarded.
+	c := claim{messageID: id, no: 1, channel: "sms", recipient: w.recipient, body: "secret text"}
+	w.worker.deliver(context.Background(), c, permit{channel: "sms"})
+
+	got := logs.String()
+	for _, secret := range []string{"secret text", w.recipient, w.recipient[1:]} {
+		if strings.Contains(got, secret) {
+			t.Errorf("the log contains %q:\n%s", secret, got)
+		}
+	}
+	for _, want := range []string{`"level":"ERROR"`, "key_conflict", "discarded", id} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the log does not contain %q:\n%s", want, got)
+		}
+	}
+}
