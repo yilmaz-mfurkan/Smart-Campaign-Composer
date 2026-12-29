@@ -441,15 +441,15 @@ stateDiagram-v2
     pending --> unknown: cannot continue, earlier attempt ambiguous
     sending --> sent: accepted
     sending --> pending: retry, 429, late permit or expired lease
-    sending --> failed: rejected or budget used
-    sending --> unknown: budget used, earlier attempt ambiguous
+    sending --> failed: rejected, or no retries left
+    sending --> unknown: same, but an attempt was ambiguous
     sent --> [*]
     failed --> [*]
     skipped --> [*]
     unknown --> [*]
 ```
 
-`has_ambiguous_attempt` is set when an attempt may have reached the provider without a known result, and it is never cleared. A message with such an attempt ends as `unknown` instead of `failed` or `skipped`, unless the provider gives a definitive answer for the same key. The `reason` column records why a message ended.
+`has_ambiguous_attempt` is set when an attempt may have reached the provider without a known result, and it is never cleared. A message with such an attempt can only end as `sent` or `unknown`. Not even a later `400` proves that an earlier request was refused, because the provider's rules may have changed in between. The `reason` column records why a message ended.
 
 ### Outcomes
 
@@ -458,18 +458,19 @@ A `503` is about one request only (see the [provider contract](#provider-contrac
 | Provider result | Attempt `outcome` | Uses retry budget | Ambiguous |
 |---|---|---|---|
 | `202`, or `200` replay | `accepted` | - | - |
-| `400` | `rejected` | - | - |
+| `400` | `rejected` | - | Ends as `unknown` if an earlier attempt was ambiguous, otherwise as `failed` |
 | `429` | `rate_limited` | No | No |
 | `503` | `temporary_error` | Yes | No |
 | `500`, `502`, `504`, timeout, dropped connection, any unexpected status | `ambiguous` | Yes | Yes |
 | `422` key reused with a different payload | `key_conflict` | - | Ends as `unknown` and logs an alert |
+| No connection could be opened | `connection_failed` | No | No |
 | Permit expired before sending | `not_sent` | No | No |
 | Lease expired without a stored result | `lease_expired` | Yes | Yes |
 
 ### Retries
 
-- **Budget:** 5 failures, counted in `failure_count` when a result is stored.
-- **Backoff:** about 1, 2, 4 and 8 seconds, plus jitter.
+- **Budget:** 10 failures, counted in `failure_count` when a result is stored.
+- **Backoff:** doubles from 1 second up to 2 minutes, plus up to a quarter at random. All 10 attempts together take about 6 to 8 minutes.
 - **Deadline:** 30 minutes from the first claim. If the next attempt would be later than that, the message ends immediately.
 - **429:** the whole channel pauses. `cooldown_until` moves forward to the later of its current value and the new one, so parallel 429 responses do not add up. No messages are claimed during the pause.
 - **`Retry-After`:** seconds and HTTP-date are both supported. A missing or invalid value falls back to normal backoff.
@@ -524,7 +525,7 @@ What the application may conclude from a response:
 | Response | Was this request accepted? | Were earlier requests with the same key accepted? |
 |---|---|---|
 | `202`, `200` | Yes | - |
-| `400` | No, and it never will be | - |
+| `400` | No, and this request never will be | **Not known** |
 | `429`, `503` | No | **Not known** |
 | `500`, `502`, `504`, no response | Not known | Not known |
 
@@ -789,7 +790,7 @@ flowchart LR
 | Sender pool, per process and channel | 20 |
 | Provider HTTP timeout | 5 s |
 | Lease | 15 s |
-| Retry budget | 5 failures |
+| Retry budget | 10 failures |
 | Retry deadline | 30 min |
 | Snapshot validity | 15 min |
 | Large audience warning | More than 50% of customers |

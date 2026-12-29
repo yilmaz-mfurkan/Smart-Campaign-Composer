@@ -80,6 +80,8 @@ The time is measured from before the permit query, because the worker cannot kno
 
 **What this gives us:** At most one acceptance by the provider, not exactly-once delivery. The [exact guarantee](docs/ARCHITECTURE.md#delivery-guarantee) is deliberately stated in those terms.
 
+**What changed:** A `400` used to be a definitive answer, even after an ambiguous attempt. It only proves that this request was refused. The earlier one may have been accepted, so the message ends as `unknown`. A database constraint enforces this for `failed` and `skipped`.
+
 **Trade-off:** The guarantee depends on the provider honouring the key. With a provider that does not, ambiguous messages should go to a manual check instead of an automatic retry.
 
 **Related risk:** Go's HTTP client can resend a request with an `Idempotency-Key` by itself when a reused connection fails. That retry would bypass both the rate limiter and the attempt history, so it is disabled and covered by a test.
@@ -93,6 +95,8 @@ The time is measured from before the permit query, because the worker cannot kno
 **Why:** Writing the row in the claim transaction needs no extra commit. A row without a result is itself evidence that something was interrupted.
 
 **Trade-off:** A crash between writing the row and sending cannot be told apart from a crash after sending. We treat both as ambiguous and count them against the budget. This can waste one retry, but a message that always crashes its worker is not retried forever.
+
+**What changed:** The budget was 5 failures, used up after about 15 seconds. In a simulation, a provider that answered `503` for 20 seconds lost every unsent message of a small campaign. With 10 failures and up to 2 minutes between them, a message survives about 6 minutes. The price is that a message that always fails also takes that long to end.
 
 ### 6. A 429 pauses the whole channel
 
@@ -247,7 +251,7 @@ The time is measured from before the permit query, because the worker cannot kno
 
 **Why:** The application must not be able to read provider data, as in real life. The provider also acts as an independent witness: tests use its request counts and measured rate instead of our own counters. Because idempotency could hide our mistakes, tests also check that no campaign, channel and recipient combination is accepted twice under different keys.
 
-**`503` is defined by contract:** it means that this request was not accepted, and says nothing about earlier requests with the same key. HTTP alone does not promise this. Treating every `503` as ambiguous would need no assumption, but then a message that was clearly refused five times would end as `unknown` instead of `failed`. The [contract](docs/ARCHITECTURE.md#provider-contract) is written down because a real provider may behave differently.
+**`503` is defined by contract:** it means that this request was not accepted, and says nothing about earlier requests with the same key. HTTP alone does not promise this. Treating every `503` as ambiguous would need no assumption, but then a message that was clearly refused ten times would end as `unknown` instead of `failed`. The [contract](docs/ARCHITECTURE.md#provider-contract) is written down because a real provider may behave differently.
 
 **What changed:**
 
