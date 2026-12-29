@@ -18,7 +18,7 @@ Add a command here only after running it successfully.
 | `docker compose up --build` | Run everything. The API is on <http://localhost:8088> |
 | `docker compose down -v` | Stop and delete all data |
 | `make test` | Full test suite. Needs only Docker and Make |
-| `make test ARGS="-run 'Isolation\|Seed' -v"` | Extra arguments for `go test`. Quote a pattern that contains `\|` |
+| `make test ARGS="-run Seed -v"` | Extra arguments for `go test`. A pattern with several names needs inner quotes, as shown in the README |
 
 Planned: `make loadtest`, `make eval`.
 
