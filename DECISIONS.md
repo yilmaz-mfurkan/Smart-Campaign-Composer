@@ -98,6 +98,8 @@ The time is measured from before the permit query, because the worker cannot kno
 
 **What changed:** The budget was 5 failures, used up after about 15 seconds. In a simulation, a provider that answered `503` for 20 seconds lost every unsent message of a small campaign. With 10 failures and up to 2 minutes between them, a message survives about 6 minutes. The price is that a message that always fails also takes that long to end.
 
+Due retries are also claimed before new messages now. Ordering by time alone made a retry wait behind every message that was already due. A weighted order, such as three retries for each new message, only makes a difference when almost every request fails, and then new messages would fail as well.
+
 ### 6. A 429 pauses the whole channel
 
 **Decision:** A 429 stops the channel until `Retry-After` has passed and does not use the message's retry budget.

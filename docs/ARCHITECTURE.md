@@ -407,10 +407,10 @@ RETURNING channel;
 
 ### Claiming
 
-The claim transaction selects the next due message and locks it:
+The claim transaction selects the next due retry and locks it. If there is none, the same query runs with `m.retry_deadline IS NULL` and finds the next new message:
 
 ```sql
-SELECT m.id, m.claim_no, m.recipient, m.has_ambiguous_attempt, m.retry_deadline,
+SELECT m.id, m.campaign_id, m.recipient, m.subject, m.body, m.has_ambiguous_attempt,
        CASE m.channel WHEN 'sms' THEN c.sms_consent ELSE c.email_consent END AS has_consent,
        CASE m.channel WHEN 'sms' THEN c.phone ELSE c.email END = m.recipient AS same_destination
 FROM messages m
@@ -418,13 +418,15 @@ JOIN customers c ON c.id = m.customer_id
 WHERE m.channel = $1
   AND m.status = 'pending'
   AND m.next_attempt_at <= now()
-  AND (m.retry_deadline IS NULL OR m.retry_deadline > now())
+  AND m.retry_deadline > now()
 ORDER BY m.next_attempt_at, m.id
 LIMIT 1
 FOR UPDATE OF m SKIP LOCKED;
 ```
 
-A message past its retry deadline is never claimed, even if the periodic check has not closed it yet. `retry_deadline` is null until the first claim, so messages that were never tried are not affected.
+A message past its retry deadline is never claimed, even if the periodic check has not closed it yet. `retry_deadline` is null until the first claim, so it also separates retries from new messages.
+
+Retries go first because they have a deadline. Behind 200,000 new messages, a retry would wait 35 minutes and miss it. Retries cannot block new messages for long, because each message has at most 10 failures.
 
 If the message may be sent, the same transaction sets `status = 'sending'`, increments `claim_no`, sets a 15-second lease, sets `retry_deadline` on the first claim, and inserts a `message_attempts` row. Consent and destination are therefore checked again on every attempt.
 
