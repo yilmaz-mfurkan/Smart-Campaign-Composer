@@ -111,18 +111,21 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "the result is not known")
 		return
 	}
+	if result == conflict {
+		// Nothing was accepted, so faults after acceptance do not apply. Hiding a
+		// conflict would make the client retry instead of raising an alert.
+		writeError(w, http.StatusUnprocessableEntity, "key_conflict", "the key was already used for a different message")
+		return
+	}
 	if s.fail(w, step.After, "") {
 		return
 	}
 
-	switch result {
-	case accepted:
-		writeJSON(w, http.StatusAccepted, map[string]string{"id": id, "status": "accepted"})
-	case replayed:
-		writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "accepted"})
-	case conflict:
-		writeError(w, http.StatusUnprocessableEntity, "key_conflict", "the key was already used for a different message")
+	status := http.StatusAccepted
+	if result == replayed {
+		status = http.StatusOK
 	}
+	writeJSON(w, status, map[string]string{"id": id, "status": "accepted"})
 }
 
 // fail waits and fails as described by the phase. It reports whether the request

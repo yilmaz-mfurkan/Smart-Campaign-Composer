@@ -76,6 +76,26 @@ func TestFaultsAlsoHitReplays(t *testing.T) {
 	p.wantAcceptances("key-1", 1)
 }
 
+// A conflict accepts nothing, so there is no "after acceptance". If a fault hid the
+// 422, the application would retry a mistake that should raise an alert.
+func TestConflictIsNotHiddenByFaultAfterAcceptance(t *testing.T) {
+	for _, fault := range faultsAfter[1:] { // the first one is "no fault"
+		t.Run(fault, func(t *testing.T) {
+			p := newTestProvider(t)
+			delays := 0
+			p.sleep = func(time.Duration) { delays++ }
+			p.wantStatus(p.send("key-1", sms("hello")), http.StatusAccepted)
+
+			p.scripts.set(sms("").To, []step{{After: phase{DelayMS: 1, Fault: fault}}})
+			p.wantStatus(p.send("key-1", sms("something else")), http.StatusUnprocessableEntity)
+			if delays != 0 {
+				t.Error("the conflict was delayed")
+			}
+			p.wantAcceptances("key-1", 1)
+		})
+	}
+}
+
 // 503 is about one request. Here the message was accepted before the 503, so a
 // client that reads 503 as "this message was not accepted" is wrong.
 func TestTemporaryErrorSaysNothingAboutEarlierRequests(t *testing.T) {

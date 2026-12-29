@@ -505,10 +505,10 @@ flowchart TD
     valid -->|no| r400
     valid -->|yes| pre[Optional fault or delay<br/>before acceptance]
     pre --> accept[Store under the key, atomically]
-    accept --> post[Optional fault or delay<br/>after acceptance]
+    accept -->|different payload| r422[422]
+    accept -->|new or same payload| post[Optional fault or delay<br/>after acceptance]
     post -->|key was new| r202[202]
     post -->|same payload| r200[200, original result]
-    post -->|different payload| r422[422]
 ```
 
 - The limit is 100 requests in any one-second window, per channel. Every request with a known channel counts, including replays and refused requests. A request without one gets `400` and is not counted, because it belongs to no channel.
@@ -539,7 +539,7 @@ What the application may conclude from a response:
 | Delay of 0.5 to 3 seconds, before or after acceptance | 5% |
 | 429, before acceptance | 0.05%, with `Retry-After` of 1 to 3 seconds |
 
-Random delays are shorter than the worker's 5-second timeout. Longer ones are scripted. Faults also hit replays, so several responses in a row can be lost.
+Random delays are shorter than the worker's 5-second timeout. Longer ones are scripted. Faults also hit replays, so several responses in a row can be lost. A conflict accepts nothing, so faults after acceptance never hide a `422`.
 
 Rates are set in `compose.yaml` and can be changed in `.env`. Without configuration there are no faults. Automated tests script faults per recipient instead (for example "429, then accept and drop the connection, then normal"), with `PUT /admin/scripts`.
 
