@@ -682,6 +682,9 @@ erDiagram
         text channel PK
         timestamptz next_slot
         timestamptz cooldown_until
+        int consecutive_failures
+        timestamptz circuit_open_until
+        int circuit_no
     }
 ```
 
@@ -691,7 +694,8 @@ Phone and email are normalized before they are stored. Seed data has 5,000 custo
 
 | Purpose | Index on |
 |---|---|
-| Next message | `messages (channel, next_attempt_at, id) WHERE status = 'pending'` |
+| Next retry | `messages (channel, next_attempt_at, id) WHERE status = 'pending' AND retry_deadline IS NOT NULL` |
+| Next new message | `messages (channel, next_attempt_at, id) WHERE status = 'pending' AND retry_deadline IS NULL` |
 | Expired leases | `messages (lease_until) WHERE status = 'sending'` |
 | Passed deadlines | `messages (retry_deadline) WHERE status = 'pending' AND retry_deadline IS NOT NULL` |
 | Dashboard counts and completion | `messages (campaign_id, channel, status)` |
@@ -702,7 +706,7 @@ The queue indexes are partial, so finished messages do not slow down claiming.
 
 The current snapshot, analysis and content generation of a campaign must belong to that campaign. The foreign keys include the campaign ID, so the database rejects a record of another campaign. The application checks the rest: that a generation has the right type, and that a snapshot matches the current rule and has not expired.
 
-The database also enforces that a message has a lease exactly while it is `sending`, because recovery finds interrupted messages by their lease. The two `channel_limits` rows are created by a migration and not by the seed, because sending would silently stop without them.
+The database also enforces that a message has a lease exactly while it is `sending`, because recovery finds interrupted messages by their lease. It refuses to mark a message as `failed` or `skipped` once an attempt was ambiguous. The two `channel_limits` rows are created by a migration and not by the seed, because sending would silently stop without them.
 
 The provider uses a separate database and database user. `CONNECT` is revoked from `PUBLIC` on both databases, so neither service can reach the other's data. An init script of the Postgres container (`deploy/postgres/init.sh`) creates both databases and users when the data volume is empty.
 
