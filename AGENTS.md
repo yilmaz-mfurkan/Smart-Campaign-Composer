@@ -1,0 +1,76 @@
+# AGENTS.md
+
+Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
+
+**Current state: planning is finished, no code exists yet.** Update this line as the project grows.
+
+## Read first
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system works. Read the section for the area you are changing.
+- [DECISIONS.md](DECISIONS.md): why. Read the entry before proposing an alternative to something already decided.
+
+## Commands
+
+None yet. Add a command here only after running it successfully. Planned names: `docker compose up`, `make test`, `make loadtest`, `make eval`.
+
+## Rules that must not be broken
+
+Breaking one of these is a bug even if all tests pass.
+
+**LLM**
+- LLM output is untrusted. Parse it strictly, reject unknown fields, and never build SQL from it.
+- Consent and `ALL_CUSTOMERS` never appear in an LLM schema.
+- Customer records are never sent to the LLM.
+- A Claude error never falls back to the mock.
+
+**Approval**
+- Only the approval endpoint creates messages, in the same transaction that approves the campaign.
+- Approval compares the full submitted payload with the stored state, not only the version.
+
+**Delivery**
+- Every HTTP request to the provider needs a rate limit permit, including retries.
+- The attempt row is committed before the request is sent.
+- Consent and destination are checked on every claim.
+- The message ID is the idempotency key and never changes. Neither does the payload.
+- An unknown result is never recorded as `failed` or `skipped`.
+- A result is written only if `claim_no` still matches.
+- `internal/delivery` never imports `internal/llm`. `internal/provider` imports no other internal package.
+
+## Easy mistakes in this project
+
+- `len(s)` counts bytes in Go. Normalize to NFC and count code points.
+- Go's HTTP client can silently resend requests that carry an `Idempotency-Key`. This must stay disabled in the provider client.
+- Do not use SQL `now()` in segment queries. Pass the reference time. Limiter and lease queries do use the database clock.
+- Do not hold a database connection or transaction while waiting or during an HTTP call.
+- Do not put the permit query and the claim in one transaction.
+- `WriteTimeout` and nginx buffering break SSE.
+- Pass the API key to the Anthropic SDK explicitly. Otherwise it looks for other credentials.
+- Check the current SDK documentation before writing Claude API code. Do not rely on memory.
+
+## How to work
+
+- Work in small steps that can be reviewed. Before a step, say briefly what will change.
+- Work in the agreed implementation phases. At the end of each phase, stop for the owner's review and do not start the next one without approval.
+- If a decision looks wrong or a requirement is unclear, say so before writing code around it.
+- Do not add dependencies, services or features that are not in the architecture without asking.
+- Prefer simple Go: standard library, explicit SQL and small functions. Add an interface only for a concrete reason, such as a second implementation, a test boundary or a dependency we expect to replace.
+
+## Tests
+
+- Every rule above needs a test that fails when the rule is broken.
+- Write the failure case, not only the success case.
+- For critical rules, write the failing test first and check that it fails for the expected reason.
+- At the end of each phase, run the full test suite, not only the new tests.
+- Tests use real Postgres, never the internet, and wait for conditions instead of sleeping.
+- Never weaken, skip or delete a failing test to make the suite pass. Find the cause.
+- Report results as they are. Say what was not run or not verified.
+
+## Git and documentation
+
+- Make small commits, each with one purpose and a message that explains why.
+- Never squash, amend, rebase or force-push. The history is part of the submission.
+- Never commit `.env`, API keys or personal data.
+- Update `docs/ARCHITECTURE.md` and this file in the same commit as the change that affects them.
+- When a decision changes, update its entry in `DECISIONS.md` and keep the earlier choice under "What changed".
+- Do not edit the content of files in `ai-sessions/`, except to mask secrets and personal data.
+- Code, comments, documentation and commit messages are in English.
