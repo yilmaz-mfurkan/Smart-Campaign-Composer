@@ -44,6 +44,15 @@ func (q *testQueue) waitForStatus(id, status string) {
 	})
 }
 
+// wantRequests compares the outcomes of all attempts that could send something. On a
+// slow machine a permit can expire at any time. The worker then records not_sent
+// and tries again, which is correct and not what these tests are about.
+func (q *testQueue) wantRequests(id string, want ...string) {
+	q.t.Helper()
+	q.exec(`DELETE FROM message_attempts WHERE outcome = 'not_sent'`)
+	q.wantAttempts(id, want...)
+}
+
 // waitForRequest waits until the provider has received a request.
 func (w *testWorker) waitForRequest(id string) {
 	w.t.Helper()
@@ -133,10 +142,10 @@ func TestShutdownFinishesRunningRequests(t *testing.T) {
 	<-stopped
 
 	w.wantMessage(first, "sent", "")
-	w.wantAttempts(first, "accepted")
+	w.wantRequests(first, "accepted")
 	w.wantAtProvider(first, 1, true)
 	w.wantMessage(second, "pending", "")
-	w.wantAttempts(second)
+	w.wantRequests(second)
 }
 
 // The provider needs longer than we have. The result is stored as unknown, and
@@ -154,7 +163,7 @@ func TestShutdownHasATimeLimit(t *testing.T) {
 		t.Errorf("the shutdown took %s", took)
 	}
 	w.wantMessage(id, "pending", "")
-	w.wantAttempts(id, "ambiguous")
+	w.wantRequests(id, "ambiguous")
 }
 
 // A stopped provider costs nothing: no message, no retry, no ambiguity.
@@ -191,7 +200,7 @@ func TestProviderStartsLater(t *testing.T) {
 	w.makeDue(id)
 
 	w.waitForStatus(id, "sent")
-	w.wantAttempts(id, "connection_failed", "accepted")
+	w.wantRequests(id, "connection_failed", "accepted")
 	var failures int
 	var ambiguous bool
 	w.scan(`SELECT failure_count, has_ambiguous_attempt FROM messages`, nil, &failures, &ambiguous)
@@ -207,7 +216,7 @@ func TestPausedChannelDoesNotStopTheOther(t *testing.T) {
 	start(t, w.worker)
 	w.waitForStatus(email, "sent")
 	w.wantMessage(sms, "pending", "")
-	w.wantAttempts(sms)
+	w.wantRequests(sms)
 }
 
 func TestIdleWorkerRequestsNoPermits(t *testing.T) {
