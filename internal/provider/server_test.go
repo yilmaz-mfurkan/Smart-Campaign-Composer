@@ -170,6 +170,15 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 	}
 }
 
+// parallel calls f n times in parallel and waits for all of them.
+func parallel(n int, f func(i int)) {
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { f(i) })
+	}
+	wg.Wait()
+}
+
 func TestReplayReturnsOriginalResult(t *testing.T) {
 	p := newTestProvider(t)
 	first := p.send("key-1", sms("hello"))

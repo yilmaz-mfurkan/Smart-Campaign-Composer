@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), accepting messages in the mock provider ([9](#9-mock-provider)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), accepting messages and the rate limit in the mock provider ([9](#9-mock-provider)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -509,6 +509,7 @@ flowchart TD
     post -->|different payload| r422[422]
 ```
 
+- The limit is 100 requests in any one-second window, per channel. Every request with a known channel counts, including replays and refused requests. A request without one gets `400` and is not counted, because it belongs to no channel.
 - Only accepted messages are stored under their key. The insert itself decides between new, replay and conflict. There is no separate check before it, so two requests with one key cannot both be accepted, even if one of them is delayed for a long time.
 - Keys are stored in Postgres and survive a restart.
 - `Retry-After` is returned in both supported formats.

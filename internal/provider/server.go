@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -19,7 +20,10 @@ const (
 )
 
 type Server struct {
-	db *pgxpool.Pool
+	db       *pgxpool.Pool
+	limiters map[string]*limiter // by channel, never changed after New
+
+	now func() time.Time // replaced in tests
 }
 
 // New creates the tables of the provider if they do not exist yet.
@@ -27,7 +31,11 @@ func New(ctx context.Context, db *pgxpool.Pool) (*Server, error) {
 	if _, err := db.Exec(ctx, schema); err != nil {
 		return nil, fmt.Errorf("create provider schema: %w", err)
 	}
-	return &Server{db: db}, nil
+	return &Server{
+		db:       db,
+		limiters: map[string]*limiter{channelSMS: {}, channelEmail: {}},
+		now:      time.Now,
+	}, nil
 }
 
 func (s *Server) AddRoutes(mux *http.ServeMux) {
@@ -38,6 +46,12 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	m, err := decodeMessage(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if !s.limiters[m.Channel].allow(s.now) {
+		// After one second without requests the window is empty.
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "more than 100 requests in the last second")
 		return
 	}
 	key := r.Header.Get("Idempotency-Key")
