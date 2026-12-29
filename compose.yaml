@@ -68,6 +68,11 @@ services:
     build: { context: ., args: { SERVICE: provider } }
     environment:
       DATABASE_URL: postgres://provider:provider@postgres:5432/provider
+      # Share of requests that fail, from 0 to 1. Can be changed in .env.
+      FAULT_TEMPORARY_ERROR: ${FAULT_TEMPORARY_ERROR:-0.05}
+      FAULT_DROPPED_CONNECTION: ${FAULT_DROPPED_CONNECTION:-0.02}
+      FAULT_DELAY: ${FAULT_DELAY:-0.05}
+      FAULT_RATE_LIMIT: ${FAULT_RATE_LIMIT:-0.0005}
     healthcheck: *health-check
     depends_on:
       postgres: { condition: service_healthy }

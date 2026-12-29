@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,9 +40,25 @@ func run() error {
 	}
 	defer db.Close()
 
+	var rates provider.Rates
+	for name, rate := range map[string]*float64{
+		"FAULT_TEMPORARY_ERROR":    &rates.TemporaryError,
+		"FAULT_DROPPED_CONNECTION": &rates.DroppedConnection,
+		"FAULT_DELAY":              &rates.Delay,
+		"FAULT_RATE_LIMIT":         &rates.RateLimit,
+	} {
+		value := os.Getenv(name)
+		if value == "" {
+			continue // no faults unless they are configured
+		}
+		if *rate, err = strconv.ParseFloat(value, 64); err != nil {
+			return fmt.Errorf("%s is not a number: %q", name, value)
+		}
+	}
+
 	mux := http.NewServeMux()
 	service.AddHealthRoutes(mux, db.Ping)
-	server, err := provider.New(ctx, db)
+	server, err := provider.New(ctx, db, rates)
 	if err != nil {
 		return err
 	}

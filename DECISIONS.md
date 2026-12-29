@@ -247,6 +247,13 @@ The time is measured from before the permit query, because the worker cannot kno
 
 **Why:** The application must not be able to read provider data, as in real life. The provider also acts as an independent witness: tests use its request counts and measured rate instead of our own counters. Because idempotency could hide our mistakes, tests also check that no campaign, channel and recipient combination is accepted twice under different keys.
 
+**`503` is defined by contract:** it means that this request was not accepted, and says nothing about earlier requests with the same key. HTTP alone does not promise this. Treating every `503` as ambiguous would need no assumption, but then a message that was clearly refused five times would end as `unknown` instead of `failed`. The [contract](docs/ARCHITECTURE.md#provider-contract) is written down because a real provider may behave differently.
+
+**What changed:**
+
+- Random 429 responses went from 0.3% to 0.05%. At 95 messages per second, 0.3% paused a channel for about 2 of every 5.5 seconds and hid the real sending rate.
+- Known keys were answered before any fault, so a second attempt always succeeded. Faults now also hit replays, because real networks lose those responses too.
+
 ### 18. Server-Sent Events and one API instance
 
 **Decision:** One SSE stream per campaign carries generated text and delivery counts. Partial text is kept in the memory of a single API instance.

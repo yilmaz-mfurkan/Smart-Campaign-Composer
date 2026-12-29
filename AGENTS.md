@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phase 1 (foundation) is complete, phase 2 (mock provider) is next. The programs only have health checks.** Update this line as the project grows.
+**Current state: phase 1 (foundation) is complete, phase 2 (mock provider) is in progress. `api` and `worker` only have health checks.** Update this line as the project grows.
 
 ## Read first
 
@@ -41,7 +41,7 @@ Breaking one of these is a bug even if all tests pass.
 - The attempt row is committed before the request is sent.
 - Consent and destination are checked on every claim.
 - The message ID is the idempotency key and never changes. Neither does the payload.
-- An unknown result is never recorded as `failed` or `skipped`.
+- An unknown result is never recorded as `failed` or `skipped`. A later `503` or `429` does not make an ambiguous message unambiguous.
 - A result is written only if `claim_no` still matches.
 - `internal/delivery` never imports `internal/llm`. `internal/provider` imports no other internal package.
 

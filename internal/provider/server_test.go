@@ -22,6 +22,8 @@ type testProvider struct {
 	*Server
 	t   *testing.T
 	url string
+	// onRequest receives the context of each request, if it is set.
+	onRequest func(context.Context)
 }
 
 func newTestProvider(t *testing.T) *testProvider {
@@ -37,15 +39,22 @@ func connect(t *testing.T, databaseURL string) *pgxpool.Pool {
 
 func startTestProvider(t *testing.T, db *pgxpool.Pool) *testProvider {
 	t.Helper()
-	server, err := New(context.Background(), db)
+	server, err := New(context.Background(), db, Rates{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	server.AddRoutes(mux)
-	httpServer := httptest.NewServer(mux)
+	p := &testProvider{Server: server, t: t}
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p.onRequest != nil {
+			p.onRequest(r.Context())
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(httpServer.Close)
-	return &testProvider{server, t, httpServer.URL}
+	p.url = httpServer.URL
+	return p
 }
 
 // response is what a client sees. The status is 0 if the connection was lost.

@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), accepting messages and the rate limit in the mock provider ([9](#9-mock-provider)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), the mock provider without its reports ([9](#9-mock-provider)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -453,6 +453,8 @@ stateDiagram-v2
 
 ### Outcomes
 
+A `503` is about one request only (see the [provider contract](#provider-contract)). If an earlier attempt was ambiguous, the message stays ambiguous, and using up the budget ends it as `unknown`.
+
 | Provider result | Attempt `outcome` | Uses retry budget | Ambiguous |
 |---|---|---|---|
 | `202`, or `200` replay | `accepted` | - | - |
@@ -512,16 +514,34 @@ flowchart TD
 - The limit is 100 requests in any one-second window, per channel. Every request with a known channel counts, including replays and refused requests. A request without one gets `400` and is not counted, because it belongs to no channel.
 - Only accepted messages are stored under their key. The insert itself decides between new, replay and conflict. There is no separate check before it, so two requests with one key cannot both be accepted, even if one of them is delayed for a long time.
 - Keys are stored in Postgres and survive a restart.
+- Acceptance continues if the client disconnects, as with a real vendor. A request that timed out for us can still be accepted later.
 - `Retry-After` is returned in both supported formats.
+
+### Provider contract
+
+What the application may conclude from a response:
+
+| Response | Was this request accepted? | Were earlier requests with the same key accepted? |
+|---|---|---|
+| `202`, `200` | Yes | - |
+| `400` | No, and it never will be | - |
+| `429`, `503` | No | **Not known** |
+| `500`, `502`, `504`, no response | Not known | Not known |
+
+`503` is part of the contract and not a general truth about HTTP. The mock returns it only before acceptance and rejects a script that would return it later. A real provider that can answer `503` after accepting a message would have to be treated as ambiguous.
+
+### Faults
 
 | Fault | Default rate |
 |---|---|
-| Temporary error | 5% |
+| Temporary error (`503`), before acceptance | 5% |
 | Dropped connection, before or after acceptance | 2% |
-| Delay | 5% |
-| 429 | 0.3%, with `Retry-After` of 1 to 3 seconds |
+| Delay of 0.5 to 3 seconds, before or after acceptance | 5% |
+| 429, before acceptance | 0.05%, with `Retry-After` of 1 to 3 seconds |
 
-Rates are configurable and set to zero in automated tests, which script faults per recipient instead (for example "429, then accept and drop the connection, then normal"). The provider also reports its highest observed rate, all accepted messages and the number of requests per key.
+Random delays are shorter than the worker's 5-second timeout. Longer ones are scripted. Faults also hit replays, so several responses in a row can be lost.
+
+Rates are set in `compose.yaml` and can be changed in `.env`. Without configuration there are no faults. Automated tests script faults per recipient instead (for example "429, then accept and drop the connection, then normal"), with `PUT /admin/scripts`. The provider also reports its highest observed rate, all accepted messages and the number of requests per key.
 
 The provider client in the worker disables Go's transparent retry of requests that carry an `Idempotency-Key`.
 
@@ -790,6 +810,10 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | Several workers | One accepted message per campaign, channel and recipient, counted by the provider |
 | Rate limit with 3 workers | At most 100 requests in any one-second window, measured by the provider |
 | Connection dropped before or after acceptance | One accepted message in both cases |
+| First request delayed before acceptance, second request with the same key accepted, then the first continues | One accepted message |
+| Client disconnects while its request is delayed | The provider still accepts the message, and a retry gets `200` |
+| `503` after an ambiguous attempt | The message stays ambiguous |
+| Every response lost until the budget is used | One accepted message, and the message ends as `unknown` |
 | Worker killed after acceptance, before storing the result | 2 requests, 1 acceptance. Attempts are `lease_expired`, then `accepted` |
 | Worker frozen past its lease, then resumed | No burst and no overwritten result |
 | 429 in both `Retry-After` formats | The channel waits, the other channel continues |
