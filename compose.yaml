@@ -57,6 +57,7 @@ services:
     build: { context: ., args: { SERVICE: worker } }
     environment:
       DATABASE_URL: postgres://app:app@postgres:5432/app
+      PROVIDER_URL: http://provider:8080
     healthcheck: *health-check
     deploy:
       replicas: 2

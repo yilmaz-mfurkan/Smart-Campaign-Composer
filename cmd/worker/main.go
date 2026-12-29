@@ -1,4 +1,4 @@
-// Command worker sends approved messages. So far it only has health checks.
+// Command worker sends the messages of approved campaigns.
 package main
 
 import (
@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/delivery"
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/service"
 )
 
@@ -32,9 +34,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	providerURL, err := service.RequireEnv("PROVIDER_URL")
+	if err != nil {
+		return err
+	}
+	config, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return fmt.Errorf("configure database: %w", err)
+	}
+	// The default depends on the number of CPUs. Queries are short and nobody holds
+	// a connection while waiting, so a few are enough for all senders.
+	config.MaxConns = 10
 	// The pool connects on first use, so the process also starts and reports its
-	// health while the database is down.
-	db, err := pgxpool.New(ctx, databaseURL)
+	// health while the database is down. It must not depend on ctx: results are
+	// still stored after SIGTERM.
+	db, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
 		return fmt.Errorf("configure database: %w", err)
 	}
@@ -47,5 +61,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return service.Serve(ctx, listener, mux)
+
+	var running sync.WaitGroup
+	running.Go(func() { delivery.NewWorker(db, providerURL).Run(ctx) })
+	err = service.Serve(ctx, listener, mux)
+	// Serve can also end because of an error. The worker must stop in both cases,
+	// and store its results before the database is closed.
+	stop()
+	running.Wait()
+	return err
 }

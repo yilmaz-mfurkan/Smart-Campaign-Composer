@@ -2,7 +2,7 @@
 
 A marketer describes a campaign in plain language. An LLM proposes the audience and writes the SMS and email text, the marketer reviews and approves, and the system sends the messages through a mock provider and shows progress live.
 
-> **Status:** the foundation and the mock provider are ready. There are no campaign features yet, and nothing sends messages to the provider.
+> **Status:** the foundation, the mock provider and the delivery of approved messages are ready. There are no campaign features yet, so messages can only be created directly in the database.
 
 ## Run
 
