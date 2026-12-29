@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), accepting messages in the mock provider ([9](#9-mock-provider)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -494,21 +494,22 @@ On `SIGTERM` a worker stops requesting permits, lets in-flight requests finish a
 
 ```mermaid
 flowchart TD
-    req[Request] --> count[Count request]
+    req[Request] --> readable{Readable, with<br/>a known channel?}
+    readable -->|no| r400[400]
+    readable -->|yes| count[Count request<br/>for this channel]
     count --> limit{Over 100 in the<br/>last second?}
     limit -->|yes| r429[429 + Retry-After]
-    limit -->|no| known{Key known?}
-    known -->|same payload| replay[200, original result]
-    known -->|different payload| conflict[422]
-    known -->|no| valid{Payload valid?}
-    valid -->|no| r400[400]
+    limit -->|no| valid{Key and<br/>payload valid?}
+    valid -->|no| r400
     valid -->|yes| pre[Optional fault or delay<br/>before acceptance]
-    pre --> accept[Accept atomically]
+    pre --> accept[Store under the key, atomically]
     accept --> post[Optional fault or delay<br/>after acceptance]
-    post --> ok[202]
+    post -->|key was new| r202[202]
+    post -->|same payload| r200[200, original result]
+    post -->|different payload| r422[422]
 ```
 
-- Only accepted messages are stored under their key. If the key appears while a request is being delayed, acceptance resolves to the same replay or conflict result.
+- Only accepted messages are stored under their key. The insert itself decides between new, replay and conflict. There is no separate check before it, so two requests with one key cannot both be accepted, even if one of them is delayed for a long time.
 - Keys are stored in Postgres and survive a restart.
 - `Retry-After` is returned in both supported formats.
 

@@ -1,4 +1,4 @@
-// Command provider is the mock SMS and email provider. So far it only has health checks.
+// Command provider is the mock SMS and email provider.
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/provider"
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/service"
 )
 
@@ -32,8 +33,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// The pool connects on first use, so the process also starts and reports its
-	// health while the database is down.
 	db, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
 		return fmt.Errorf("configure database: %w", err)
@@ -42,6 +41,11 @@ func run() error {
 
 	mux := http.NewServeMux()
 	service.AddHealthRoutes(mux, db.Ping)
+	server, err := provider.New(ctx, db)
+	if err != nil {
+		return err
+	}
+	server.AddRoutes(mux)
 
 	listener, err := net.Listen("tcp", ":8080")
 	if err != nil {
