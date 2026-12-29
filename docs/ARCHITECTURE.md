@@ -534,7 +534,7 @@ Every worker runs these checks once per second. All of them use conditional upda
 
 There are two contexts. The first ends on `SIGTERM` and means "do not start anything new". The second belongs to work that has already started.
 
-1. On `SIGTERM` the pacers stop. Running requests continue and store their results.
+1. On `SIGTERM` the pacers stop. No permit is used and no message is claimed after that. A claim that is already running is finished and its message is sent, at most 40 ms after its permit was requested. Running requests continue and store their results.
 2. After 6 seconds the second context ends as well. Requests that still run become ambiguous.
 3. Storing a result always has its own limit of 2 seconds, whatever happened to the other contexts. A `202` that has arrived is therefore not lost because the worker stops. The message and the state of the channel are stored at the same time, so if one of them is blocked, the other is not lost. A `Retry-After` therefore counts even if its message is locked.
 

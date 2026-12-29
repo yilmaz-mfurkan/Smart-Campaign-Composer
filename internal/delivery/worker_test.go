@@ -337,3 +337,40 @@ func TestPermitThatExpiresBeforeSending(t *testing.T) {
 		t.Error("the circuit is closed although nothing was sent")
 	}
 }
+
+// The shutdown starts while the worker is looking for work. Whatever it was waiting
+// for, it must not start with a new message afterwards.
+func TestShutdownWhileWaitingForAMessage(t *testing.T) {
+	tests := []struct{ name, lock string }{
+		{"looking for due messages", `LOCK TABLE messages IN ACCESS EXCLUSIVE MODE`},
+		{"requesting a permit", lockLimits},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newTestWorker(t)
+			id := w.add(1, "sms")
+			w.limits.halfOpen()
+			w.limits.pass(time.Second) // the slot is free as well
+			unlock := w.lock(tt.lock)
+
+			ctx, shutdown := context.WithCancel(context.Background())
+			defer shutdown()
+			found := make(chan bool, 1)
+			go func() {
+				_, _, ok := w.worker.waitForMessage(ctx, context.Background(), "sms")
+				found <- ok
+			}()
+			w.waitForLock()
+			shutdown()
+			unlock()
+			if <-found {
+				t.Error("got a message to send after the shutdown started")
+			}
+			w.wantMessage(id, "pending", "")
+			w.wantAttempts(id)
+			if p := w.limits.mustGet("sms"); !p.test {
+				t.Error("want the unused test permit")
+			}
+		})
+	}
+}

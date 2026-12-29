@@ -93,8 +93,9 @@ func (w *Worker) sendChannel(ctx, work context.Context, channel string) {
 func (w *Worker) waitForMessage(ctx, work context.Context, channel string) (c claim, p permit, found bool) {
 	idle := minIdle
 	for ctx.Err() == nil {
-		// Asking first keeps an idle worker from using up permits.
-		due, err := w.queue.hasDue(work, channel)
+		// Asking first keeps an idle worker from using up permits. It changes
+		// nothing, so it can simply be cancelled.
+		due, err := w.queue.hasDue(ctx, channel)
 		if err == nil && !due {
 			sleep(ctx, idle)
 			idle = min(2*idle, maxIdle)
@@ -102,9 +103,9 @@ func (w *Worker) waitForMessage(ctx, work context.Context, channel string) (c cl
 		}
 		var retryIn time.Duration
 		if err == nil {
-			c, p, found, retryIn, err = w.takeMessage(work, channel)
+			c, p, found, retryIn, err = w.takeMessage(ctx, work, channel)
 		}
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			slog.Error("cannot get the next message", "channel", channel, "error", err)
 			retryIn = errorPause
 		}
@@ -118,8 +119,10 @@ func (w *Worker) waitForMessage(ctx, work context.Context, channel string) (c cl
 
 // takeMessage makes one try. If the channel may not send yet, retryIn says when to
 // ask again.
-func (w *Worker) takeMessage(ctx context.Context, channel string) (c claim, p permit, found bool, retryIn time.Duration, err error) {
-	p, granted, err := w.limiter.request(ctx, channel)
+func (w *Worker) takeMessage(ctx, work context.Context, channel string) (c claim, p permit, found bool, retryIn time.Duration, err error) {
+	// Not cancelled by a shutdown: we would not learn whether the permit was
+	// granted, and could not give it back.
+	p, granted, err := w.limiter.request(work, channel)
 	if err != nil {
 		return claim{}, permit{}, false, 0, err
 	}
@@ -127,7 +130,14 @@ func (w *Worker) takeMessage(ctx context.Context, channel string) (c claim, p pe
 		retryIn, err = w.limiter.waitingTime(ctx, channel)
 		return claim{}, permit{}, false, retryIn, err
 	}
-	c, found, err = nextMessage(ctx, w.queue, w.limiter, p)
+	// This is the last moment to stop. A claim that has started is finished, and its
+	// message is sent within the lifetime of the permit.
+	if ctx.Err() != nil {
+		return claim{}, permit{}, false, 0, cleanUp(work, func(ctx context.Context) error {
+			return w.limiter.giveBack(ctx, p)
+		})
+	}
+	c, found, err = nextMessage(work, w.queue, w.limiter, p)
 	return c, p, found, 0, err
 }
 
