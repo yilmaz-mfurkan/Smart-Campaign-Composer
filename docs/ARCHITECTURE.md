@@ -500,8 +500,11 @@ A `503` is about one request only (see the [provider contract](#provider-contrac
 | `500`, `502`, `504`, timeout, dropped connection, any unexpected status | `ambiguous` | Yes | Yes |
 | `422` key reused with a different payload | `key_conflict` | - | Ends as `unknown` and logs an alert |
 | No connection could be opened | `connection_failed` | No | No |
+| The worker was stopped before a connection was open | `not_sent` | No | No |
 | Permit expired, or the channel was paused, before sending | `not_sent` | No | No |
 | Lease expired without a stored result | `lease_expired` | Yes | Yes |
+
+Go reports a timeout with the same error before and after sending. A hook (`httptrace.GotConn`) tells the two apart: without a connection, nothing can have been sent. With one, the result is ambiguous unless the provider answers. The client makes exactly one request per attempt. Silent resends and redirects are disabled, because they would have no permit and no attempt row.
 
 ### Retries
 
@@ -509,7 +512,7 @@ A `503` is about one request only (see the [provider contract](#provider-contrac
 - **Backoff:** doubles from 1 second up to 2 minutes, plus up to a quarter at random. All 10 attempts together take about 6 to 8 minutes.
 - **Deadline:** 30 minutes from the first claim. If the next attempt would be later than that, the message ends immediately.
 - **429:** the whole channel pauses. `cooldown_until` moves forward to the later of its current value and the new one, so parallel 429 responses do not add up. No permits are granted during the pause, and permits granted just before it are not used.
-- **`Retry-After`:** seconds and HTTP-date are both supported. A missing or invalid value falls back to normal backoff.
+- **`Retry-After`:** seconds and HTTP-date are both supported. A missing or invalid value pauses for 5 seconds. The pause is at least 1 second, so a `0` cannot cause a loop of 429 responses. Long values are respected.
 
 Workers do not sleep while holding a message. The next attempt time is stored in `next_attempt_at`.
 
@@ -578,7 +581,7 @@ What the application may conclude from a response:
 
 Random delays are shorter than the worker's 5-second timeout. Longer ones are scripted. Faults also hit replays, so several responses in a row can be lost. A conflict accepts nothing, so faults after acceptance never hide a `422`.
 
-Rates are set in `compose.yaml` and can be changed in `.env`. Without configuration there are no faults. Automated tests script faults per recipient instead (for example "429, then accept and drop the connection, then normal"), with `PUT /admin/scripts`.
+Rates are set in `compose.yaml` and can be changed in `.env`. Without configuration there are no faults. Automated tests script faults per recipient instead (for example "429, then accept and drop the connection, then normal"), with `PUT /admin/scripts`. A script can also return `400`, as if the rules of the provider had changed.
 
 ### Reports
 
