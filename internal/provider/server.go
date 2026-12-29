@@ -27,6 +27,7 @@ type Server struct {
 	db       *pgxpool.Pool
 	limiters map[string]*limiter // by channel, never changed after New
 	scripts  scripts
+	requests requestCounter
 	rates    Rates
 
 	// Replaced in tests.
@@ -46,6 +47,7 @@ func New(ctx context.Context, db *pgxpool.Pool, rates Rates) (*Server, error) {
 		db:       db,
 		limiters: map[string]*limiter{channelSMS: {}, channelEmail: {}},
 		scripts:  scripts{steps: map[string][]step{}},
+		requests: requestCounter{byKey: map[string]int{}},
 		rates:    rates,
 		now:      time.Now,
 		sleep:    time.Sleep,
@@ -55,6 +57,9 @@ func New(ctx context.Context, db *pgxpool.Pool, rates Rates) (*Server, error) {
 func (s *Server) AddRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/messages", s.sendMessage)
 	mux.HandleFunc("PUT /admin/scripts", s.setScript)
+	mux.HandleFunc("GET /admin/report", s.getReport)
+	mux.HandleFunc("GET /admin/messages", s.getMessages)
+	mux.HandleFunc("GET /admin/keys/{key}", s.getKey)
 }
 
 func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
@@ -63,14 +68,18 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	key := r.Header.Get("Idempotency-Key")
+	validKey := key != "" && len(key) <= maxKeyLength
+	if validKey {
+		s.requests.add(key)
+	}
 	if !s.limiters[m.Channel].allow(s.now) {
 		// After one second without requests the window is empty.
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "more than 100 requests in the last second")
 		return
 	}
-	key := r.Header.Get("Idempotency-Key")
-	if key == "" || len(key) > maxKeyLength {
+	if !validKey {
 		writeError(w, http.StatusBadRequest, "invalid_request", "the Idempotency-Key header is missing or too long")
 		return
 	}

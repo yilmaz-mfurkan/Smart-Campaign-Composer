@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), the mock provider without its reports ([9](#9-mock-provider)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), the mock provider ([9](#9-mock-provider)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -541,7 +541,17 @@ What the application may conclude from a response:
 
 Random delays are shorter than the worker's 5-second timeout. Longer ones are scripted. Faults also hit replays, so several responses in a row can be lost.
 
-Rates are set in `compose.yaml` and can be changed in `.env`. Without configuration there are no faults. Automated tests script faults per recipient instead (for example "429, then accept and drop the connection, then normal"), with `PUT /admin/scripts`. The provider also reports its highest observed rate, all accepted messages and the number of requests per key.
+Rates are set in `compose.yaml` and can be changed in `.env`. Without configuration there are no faults. Automated tests script faults per recipient instead (for example "429, then accept and drop the connection, then normal"), with `PUT /admin/scripts`.
+
+### Reports
+
+| Request | Answers |
+|---|---|
+| `GET /admin/report` | Requests, accepted messages and highest observed rate per channel. Recipients who got a campaign twice in one channel under different keys |
+| `GET /admin/messages?campaign_id=` | All accepted messages of a campaign |
+| `GET /admin/keys/{key}` | Number of requests with this key, and whether it was accepted |
+
+Request counts and the highest rate are kept in memory and are lost on a restart. Accepted messages are stored permanently.
 
 The provider client in the worker disables Go's transparent retry of requests that carry an `Idempotency-Key`.
 

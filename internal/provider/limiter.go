@@ -37,3 +37,9 @@ func (l *limiter) allow(now func() time.Time) bool {
 	l.highest = max(l.highest, len(l.recent))
 	return len(l.recent) <= requestsPerSecond
 }
+
+func (l *limiter) stats() (total, highest int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.total, l.highest
+}
