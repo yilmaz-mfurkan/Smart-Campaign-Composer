@@ -80,7 +80,7 @@ func (l *limiter) report(ctx context.Context, p permit, r Result) error {
 		}
 		return l.succeeded(ctx, p)
 	case ConnectionFailed:
-		if err := l.pause(ctx, p.channel, connectionPause); err != nil || !p.test {
+		if err := l.pauseIfCurrent(ctx, p, connectionPause); err != nil || !p.test {
 			return err
 		}
 		return l.failed(ctx, p)
@@ -103,12 +103,20 @@ func (l *limiter) giveBack(ctx context.Context, p permit) error {
 		WHERE channel = $1 AND circuit_no = $2`, p.channel, p.circuitNo)
 }
 
-// pause stops the channel. It applies to late results as well, because it is an
-// instruction from the provider. GREATEST ignores null.
+// pause stops the channel after a 429. This is the only result that counts even if
+// it is late, because it is an instruction from the provider. GREATEST ignores null.
 func (l *limiter) pause(ctx context.Context, channel string, d time.Duration) error {
 	return l.update(ctx, "pause channel", `
 		UPDATE channel_limits SET cooldown_until = greatest(cooldown_until, clock_timestamp() + $2::interval)
 		WHERE channel = $1`, channel, d)
+}
+
+// pauseIfCurrent stops the channel because of something we observed ourselves. An
+// old observation must not pause a channel that a test request has just reopened.
+func (l *limiter) pauseIfCurrent(ctx context.Context, p permit, d time.Duration) error {
+	return l.update(ctx, "pause channel", `
+		UPDATE channel_limits SET cooldown_until = greatest(cooldown_until, clock_timestamp() + $3::interval)
+		WHERE channel = $1 AND circuit_no = $2`, p.channel, p.circuitNo, d)
 }
 
 // succeeded closes the circuit: the provider gave a clear answer. With no failure

@@ -136,7 +136,7 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 | Only a larger retry budget | Longer outages still use it up |
 | Breaker in the memory of each worker | Every worker would have to find out by itself, and each would send its own test request |
 
-**Late results:** Up to 40 requests can be in flight when the circuit opens. A number on each permit shows whether its result is still current. This is the same idea as `claim_no` for messages.
+**Late results:** Up to 40 requests can be in flight when the circuit opens. A number on each permit shows whether its result is still current. This is the same idea as `claim_no` for messages. A `429` is the only result that counts even if it is late.
 
 **Trade-off:** Three more columns and one more rule to explain. After the provider recovers, it can take up to about 30 seconds until sending resumes.
 

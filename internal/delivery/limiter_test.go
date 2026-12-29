@@ -320,7 +320,7 @@ func TestResultOfTheTestRequest(t *testing.T) {
 
 // Requests from before the pause say nothing about the provider now.
 func TestLateResultsDoNotChangeTheCircuit(t *testing.T) {
-	late := []Outcome{Accepted, Rejected, TemporaryError, Ambiguous, NotSent}
+	late := []Outcome{Accepted, Rejected, TemporaryError, Ambiguous, ConnectionFailed, NotSent}
 	for _, outcome := range late {
 		t.Run(string(outcome), func(t *testing.T) {
 			l := newTestLimiter(t)
@@ -348,7 +348,7 @@ func TestLateResultsDoNotChangeTheCircuit(t *testing.T) {
 
 // The worker with the first test was frozen, and a second test is running.
 func TestLateTestResultDoesNotChangeTheCircuit(t *testing.T) {
-	for _, outcome := range []Outcome{Accepted, TemporaryError, NotSent} {
+	for _, outcome := range []Outcome{Accepted, TemporaryError, ConnectionFailed, NotSent} {
 		t.Run(string(outcome), func(t *testing.T) {
 			l := newTestLimiter(t)
 			l.halfOpen()
@@ -361,6 +361,17 @@ func TestLateTestResultDoesNotChangeTheCircuit(t *testing.T) {
 			l.mustGet("sms")
 		})
 	}
+}
+
+// A worker was frozen while it could not connect. Since then a test request has
+// shown that the provider is back.
+func TestLateFailedConnectionDoesNotPauseAgain(t *testing.T) {
+	l := newTestLimiter(t)
+	old := l.mustGet("sms")
+	l.halfOpen()
+	l.mustReport(l.mustGet("sms"), Result{Outcome: Accepted})
+	l.mustReport(old, Result{Outcome: ConnectionFailed})
+	l.mustGet("sms")
 }
 
 // Retry-After is an instruction and not a guess about the provider's health.

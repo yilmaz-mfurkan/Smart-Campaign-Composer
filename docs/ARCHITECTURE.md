@@ -428,13 +428,13 @@ stateDiagram-v2
 | `accepted`, `rejected`, `key_conflict` | Clear answer. The failure count goes back to 0 and the circuit closes |
 | `rate_limited` | Same, and the channel pauses for `Retry-After` |
 | `temporary_error`, `ambiguous` | One more failure in a row |
-| `connection_failed` | The channel pauses for 5 seconds. It counts as a failure only for the test request |
+| `connection_failed` | The channel pauses for 5 seconds, unless the result is late. It counts as a failure only for the test request |
 | `not_sent` | A test permit is given back |
 
 - **There is no state column.** The state follows from `consecutive_failures` and `circuit_open_until`, so the two cannot contradict each other.
 - **One test request.** The update that grants the test permit also blocks the channel for 10 seconds, so only one worker can get it. The 10 seconds matter only if that worker crashes.
 - **Unused test permits are given back**, for example when no message is due, consent was withdrawn or the permit expired. The next request can then be the test immediately.
-- **Late results do not count.** `circuit_no` increases when the circuit opens and when a test starts. A result changes the circuit only if its permit has the current number. The result of the message itself is always stored, and a late `429` still pauses the channel, because `Retry-After` is an instruction from the provider.
+- **Late results do not count.** `circuit_no` increases when the circuit opens and when a test starts. A result changes the circuit only if its permit has the current number. The result of the message itself is always stored. A late `429` is the only exception: it still pauses the channel, because `Retry-After` is an instruction from the provider.
 - `cooldown_until` is separate, so closing the circuit cannot cancel the pause of a `429`.
 
 ### Claiming
