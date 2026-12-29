@@ -172,7 +172,12 @@ func sleep(ctx context.Context, d time.Duration) {
 
 // deliver sends one claimed message and stores what happened.
 func (w *Worker) deliver(ctx context.Context, c claim, p permit) {
-	r := w.provider.send(ctx, c)
+	// This goroutine may have been scheduled late, so the permit is checked again
+	// right before it is used.
+	r := Result{Outcome: NotSent, Error: "permit_expired"}
+	if !p.expired() {
+		r = w.provider.send(ctx, c)
+	}
 
 	// Never the claim itself: it contains the recipient and the text.
 	log := slog.With("message_id", c.messageID, "claim_no", c.no, "channel", c.channel, "outcome", r.Outcome)

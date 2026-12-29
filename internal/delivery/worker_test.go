@@ -263,7 +263,7 @@ func TestLogsContainNoCustomerData(t *testing.T) {
 	w.wantMessage(id, "unknown", "key_conflict")
 	// A result that comes too late is discarded.
 	c := claim{messageID: id, no: 1, channel: "sms", recipient: w.recipient, body: "secret text"}
-	w.worker.deliver(context.Background(), c, permit{channel: "sms"})
+	w.worker.deliver(context.Background(), c, permit{channel: "sms", requestedAt: time.Now().Add(time.Minute)})
 
 	got := logs.String()
 	for _, secret := range []string{"secret text", w.recipient, w.recipient[1:]} {
@@ -319,4 +319,21 @@ func TestOneBlockedResultDoesNotLoseTheOther(t *testing.T) {
 		unlock()
 		w.wantMessage(id, "sent", "")
 	})
+}
+
+// The goroutine of the request was scheduled late. Sending now would break the
+// guarantee that requests cannot bunch up.
+func TestPermitThatExpiresBeforeSending(t *testing.T) {
+	w := newTestWorker(t)
+	id := w.add(1, "sms")
+	w.limits.halfOpen()
+	c, p := w.prepare()
+	p.requestedAt = time.Now().Add(-permitLifetime - time.Millisecond)
+	w.worker.deliver(context.Background(), c, p)
+	w.wantAtProvider(id, 0, false)
+	w.wantMessage(id, "pending", "")
+	w.wantAttempts(id, "not_sent")
+	if p := w.limits.mustGet("sms"); !p.test { // it was given back
+		t.Error("the circuit is closed although nothing was sent")
+	}
 }

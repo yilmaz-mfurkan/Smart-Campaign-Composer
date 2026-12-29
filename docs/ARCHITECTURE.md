@@ -383,8 +383,10 @@ flowchart TD
     claim -->|no consent or<br/>destination changed| skip[Finish without sending] --> claim
     claim -->|claimed| late{Channel paused since, or<br/>permit older than 40 ms?}
     late -->|yes| release[Record not_sent<br/>and return to pending] --> due
-    late -->|no| http[HTTP request to provider<br/>in its own goroutine]
+    late -->|no| again{In its own goroutine:<br/>permit still valid?}
     late -.->|pacer continues| idle
+    again -->|no| result
+    again -->|yes| http[HTTP request to provider]
     http --> result[Store the result of the message<br/>and report it to the limiter,<br/>at the same time]
 ```
 
@@ -408,7 +410,7 @@ RETURNING circuit_no, consecutive_failures >= 10;           -- is it a test requ
 ```
 
 - Every HTTP request needs a permit, including retries.
-- A permit must be used within 40 ms, measured on the worker's monotonic clock from just before the permit query. Slow database responses use up part of that allowance.
+- A permit must be used within 40 ms, measured on the worker's monotonic clock from just before the permit query. Slow database responses use up part of that allowance. The last check is in the goroutine that sends the request, because it may be scheduled late.
 - The permit query runs in its own short transaction, separate from claiming.
 
 ### Circuit breaker
@@ -964,7 +966,7 @@ Dependency rules: `delivery` never imports `llm`, and `provider` imports no othe
 ## 16. Known limitations
 
 - **"Sent" means accepted by the provider, not delivered**, and avoiding duplicates depends on the provider's idempotency support. See [Delivery guarantee](#delivery-guarantee).
-- **The rate limit is not an absolute guarantee at the provider.** A worker can freeze after its last check, and the network can bunch requests together. The provider's 429 response is the backstop.
+- **The rate limit is not an absolute guarantee at the provider.** A worker can freeze after its last check, opening a new connection takes time after the check, and the network can bunch requests together. The provider's 429 response is the backstop.
 - **A long provider outage still costs messages.** Messages already tried end at their 30-minute deadline. The circuit breaker keeps that to a few, because it sends only test requests during the outage.
 - **After the provider recovers, sending can take up to about 30 seconds to resume.**
 - **Consent has a gap of milliseconds** between the check and the request.
