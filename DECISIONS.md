@@ -1,0 +1,301 @@
+# Decisions
+
+> **Status: decisions for a planned architecture.** They were made before implementation. If building or measuring proves one wrong, the entry is updated and the earlier choice stays visible under "What changed".
+
+This document explains **why** the system is designed this way. How it works is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Decisions that changed during planning
+
+| Topic | First choice | Final choice | What changed our mind | Entry |
+|---|---|---|---|---|
+| Queue | Redis with an outbox dispatcher | Postgres | Everything except carrying message IDs was already in Postgres | [1](#1-postgres-is-the-queue) |
+| Rate limiter | Redis, then slots reserved ahead in Postgres | Permits requested when ready to send | Reserved slots conflicted with long cooldowns and leases | [2](#2-postgres-rate-limiter-with-permits-and-a-pacer) |
+| Permit lifetime | None | 40 ms | Delayed workers could wake up and send in a burst | [3](#3-permits-expire-after-40-ms) |
+| Attempt counting | One counter, increased on claim and rolled back | Claim, attempt and retry budget are separate | They answer different questions, and a crash would lose the record | [5](#5-claims-attempts-and-retry-budget-are-separate) |
+| Destination changed after approval | Send to the approved address | Do not send | The old number may belong to someone else | [7](#7-consent-and-destination-are-checked-on-every-attempt) |
+| Audience at approval | Recalculate it | Approve a snapshot | The audience can change even when its size does not | [8](#8-approval-covers-exactly-what-was-on-screen) |
+| Offer check | Percentage must appear in the brief | Structured offer, visible to the marketer | "30% instead of 20%" contains both numbers | [11](#11-the-offer-is-extracted-shown-and-checked) |
+| Intent approval | Separate confirmation step | Part of the final review | An extra step for every brief, with little added safety | [10](#10-ask-only-when-the-answer-changes-the-audience-or-the-offer) |
+| Mock LLM and unknown briefs | Continue with a warning | Ask for confirmation, except for known examples | A warning can be missed, and the result is an audience that is too broad | [14](#14-the-mock-llm-is-a-small-parser-that-admits-its-limits) |
+
+## Delivery
+
+### 1. Postgres is the queue
+
+**Decision:** The `messages` table is the queue. There is no Redis, RabbitMQ or Kafka.
+
+| Alternative | Why not |
+|---|---|
+| Redis queue with a transactional outbox | Needs a dispatcher, deduplication and a second recovery path |
+| RabbitMQ or Kafka | The same dual-write problem, plus more to operate. Nothing here needs replay or many independent consumers |
+
+**Why:** Approval and queueing must succeed or fail together. In one database that is a single transaction.
+
+**What changed:** We first chose Redis, to separate responsibilities and to scale more easily later. As the design developed, ownership, retry scheduling, recovery and persistence all ended up in Postgres. Redis would only have carried message IDs. It also introduced a new problem: during a long cooldown, the dispatcher could not tell a waiting message from a lost one and would have queued it again.
+
+**Trade-off:** The queue shares capacity with the rest of the database. At a limit of 200 messages per second this is acceptable. We would reconsider if provider limits rose to thousands per second, if queue load slowed down other queries, or if other services needed to consume the same events.
+
+### 2. Postgres rate limiter with permits and a pacer
+
+**Decision:** Sends are evenly spaced at 95 per second per channel. One pacer per process and channel requests a permit only when a sender is free, using an atomic update on one row.
+
+| Alternative | Why not |
+|---|---|
+| Fixed window | Allows 200 messages within milliseconds at a window boundary |
+| Token bucket | A full bucket allows a burst on top of the steady rate |
+| Redis limiter | A good fit for the job, but an extra dependency for about 95 updates per second per channel |
+| Reserving future slots | One query per message, but reservations outlive cooldowns and force workers to hold messages while waiting |
+| Every sender requests its own permit | 40 senders polling every 10 ms is 4,000 queries per second |
+
+**Why:** Campaigns do not need bursts. Asking only when ready means there is nothing to undo when a channel pauses, and a message is claimed only just before it is sent, so its lease can be short. The pacer reduces contention from the number of senders to the number of processes.
+
+**Trade-off:** Real throughput will be somewhat below 95 per second, because each permit is picked up slightly late. The limit is a ceiling, not a target. The limiter sits behind a small interface, so it can be replaced alone. Contention and throughput will be measured with `make loadtest` and recorded here.
+
+### 3. Permits expire after 40 ms
+
+**Decision:** A permit that is not used within 40 ms is discarded.
+
+**Why:** Even spacing limits when permits are *issued*, not when requests *leave*. If ten workers freeze and wake together, they would all send at once.
+
+The value comes from the gap between 95 and 100. Requests sent in any one-second window can only use permits issued in the 1.04 seconds up to its end. With permits at least 10.526 ms apart, that is at most `floor(1040 / 10.526) + 1 = 99` requests.
+
+The time is measured from before the permit query, because the worker cannot know how long the response was in transit.
+
+**Alternative considered:** Counting in-flight requests together with those completed in the last second gives a stronger guarantee. It requires tracking every request and slows down as provider latency grows, to about 83 per second at 200 ms.
+
+**Trade-off:** If Postgres stays slower than 40 ms, sending stops. That fails in the safe direction and is visible as an expired-permit metric. A freeze after the last check is still possible, and the provider's 429 covers it.
+
+### 4. A timeout is not a failure
+
+**Decision:** Every message has a permanent ID that is used as the idempotency key. When the result of a request is not known, it is retried with the same key. If no definitive answer ever arrives, the message ends as `unknown`.
+
+> A timeout does not mean the operation failed. It only means we could not learn its result.
+
+| Alternative | Why not |
+|---|---|
+| Treat a timeout as failed and send again with a new ID | Can deliver the message twice |
+| Never retry after a timeout | Loses messages that never arrived |
+| Provider status API | "Not found" is not conclusive while the first request may still be in transit. Retrying with the same key gives the same information |
+| Delivery webhooks | Would separate "accepted" from "delivered", but needs signature checks and handling of repeated and out-of-order events |
+
+**What this gives us:** At most one acceptance by the provider, not exactly-once delivery. The [exact guarantee](docs/ARCHITECTURE.md#delivery-guarantee) is deliberately stated in those terms.
+
+**Trade-off:** The guarantee depends on the provider honouring the key. With a provider that does not, ambiguous messages should go to a manual check instead of an automatic retry.
+
+**Related risk:** Go's HTTP client can resend a request with an `Idempotency-Key` by itself when a reused connection fails. That retry would bypass both the rate limiter and the attempt history, so it is disabled and covered by a test.
+
+### 5. Claims, attempts and retry budget are separate
+
+**Decision:** `claim_no` protects against outdated workers, `message_attempts` records what happened, and `failure_count` limits retries. The attempt row is written before the request.
+
+**What changed:** The first design increased one counter on claim and rolled it back for a 429, and wrote history only with the result. A crash after sending would have left no trace of the attempt, and a 429 or an unused permit is not a failure of the message.
+
+**Why:** Writing the row in the claim transaction needs no extra commit. A row without a result is itself evidence that something was interrupted.
+
+**Trade-off:** A crash between writing the row and sending cannot be told apart from a crash after sending. We treat both as ambiguous and count them against the budget. This can waste one retry, but a message that always crashes its worker is not retried forever.
+
+### 6. A 429 pauses the whole channel
+
+**Decision:** A 429 stops the channel until `Retry-After` has passed and does not use the message's retry budget.
+
+**Alternative:** Delay only the affected message. The messages behind it would keep going, probably receive 429 as well, and waste their own retries.
+
+**Why:** A 429 is feedback about our sending rate, not about one message.
+
+**Trade-off:** A single 429 delays everything in that channel. The other channel is not affected, because each has its own pacer and sender pool. Separate services per channel would isolate crashes too, but add deployment work without a current need.
+
+### 7. Consent and destination are checked on every attempt
+
+**Decision:** Both are checked in the claim transaction, before every attempt including retries. If either has changed, the message is not sent.
+
+**What changed:** We first planned to send to the address stored at approval even if the customer had changed it. That number may now belong to someone else, and not sending is better than messaging a stranger. We do not switch to the new address either, because it is not what was approved.
+
+**Why not re-check the segment as well?** Consent is a hard rule, while segment membership is about relevance. A late cart reminder is annoying but not a violation. If scheduled sending is added, the time between approval and sending grows from minutes to hours and this should be reconsidered.
+
+**Ambiguous history is kept:** If consent is withdrawn while an earlier attempt is ambiguous, we stop sending but record `unknown`, not `skipped`. We never assume the result of an attempt we could not observe.
+
+## Audience and approval
+
+### 8. Approval covers exactly what was on screen
+
+**Decision:** The marketer approves a stored audience snapshot and a draft version, and the request also carries the rule, intent, channels and texts that were displayed.
+
+| Alternative | Why not |
+|---|---|
+| Recalculate the audience at approval | What is sent may differ from what was reviewed. An unchanged count can hide different people |
+| Recalculate and ask again on any difference | With live data the audience keeps changing, so approval could loop |
+| Version number only | If autosave has not finished, the version is current but the text on screen is newer. The old text would be approved |
+
+**Why:** The guarantee does not depend on the frontend being free of bugs. The same comparison makes repeated approvals safe: an identical payload returns the original result, a different one is a conflict.
+
+**Trade-off:** Snapshots cost storage, and the audience can be up to 15 minutes old at approval. The period is configurable.
+
+### 9. The rule is a flat list, and "everyone" needs a human
+
+**Decision:** The LLM fills in a flat AND list of known condition types. An empty list is rejected, and only the marketer can select `ALL_CUSTOMERS`.
+
+| Alternative | Why not |
+|---|---|
+| LLM writes SQL | Not acceptable for untrusted output |
+| Nested AND/OR/NOT tree | Needs a complex editor and allows logic errors that are hard to notice |
+| Empty list means everyone | A missed condition or an injected instruction would select the largest possible audience |
+
+**Why:** The most dangerous result is a rule that is valid but wrong, because code cannot detect it. A flat list is easy for a marketer to read and correct.
+
+> The LLM can propose an audience, but it cannot grant permission to send widely.
+
+**Trade-off:** "In Ankara *or* spent over 5,000 TL" cannot be expressed. The system says so and suggests two campaigns. A list of all cities would still reach everyone, so audiences above 50% of customers need explicit acknowledgement.
+
+## LLM
+
+### 10. Ask only when the answer changes the audience or the offer
+
+**Decision:** The pipeline stops for questions only when the answer changes who receives the message or what is offered. Otherwise it goes straight to content, and everything is reviewed once.
+
+| Alternative | Why not |
+|---|---|
+| Choose an interpretation silently | The marketer may not notice a wrong audience |
+| Ask about everything unclear | Slow and tiring. Tone and length are easy to judge in the result |
+| Confirm the intent before generating content | We planned this first, but a wrong intent only costs a regeneration at that stage |
+
+**Example:** "Added to cart but did not purchase in the last 30 days" can mean no purchase *after the cart addition* or no purchase *at all in 30 days*. The marketer sees both options with recipient counts, and the first is recommended because the reminder is about that cart.
+
+**Trade-off:** Detecting ambiguity depends on the LLM, and the backend cannot verify it. The readable rule on the review screen is the last safeguard, and evaluation measures how often a model is confidently wrong.
+
+### 11. The offer is extracted, shown and checked
+
+**Decision:** The offer is a structured field with a quote from the brief as evidence. The content check compares against this field.
+
+**What changed:** The first idea was to check that the percentage appears in the brief. "30% instead of 20%" contains both, so a wrong choice would have passed.
+
+**Why:** Code catches an offer that was invented, and the marketer catches the wrong one of two real numbers. Neither is enough alone.
+
+**Trade-off:** Manual edits with a different percentage only produce a warning, because text such as "100% cotton" is legitimate.
+
+### 12. Limit what the LLM can do instead of filtering prompts
+
+**Decision:** The LLM has no tools and no access to customer data, and its output is always validated. The content call receives only validated fields, not the raw brief.
+
+**Alternative:** Blocking phrases such as "ignore previous instructions". This is easy to bypass and gives false confidence.
+
+**Why:** We assume an injection can take over the LLM's output and design so that this is not enough to cause harm alone. That lets us test the guarantees deterministically, with a scripted hostile LLM, instead of hoping that a model resists. Links and phone numbers are rejected because a phishing message is the most realistic harm.
+
+**Trade-off:** Details that do not fit the structured fields are lost, so `message_goal` stays editable. It is free text and can still carry an injection. A valid but wrong rule, offer or text remains possible, and human review is the control for it. The [guarantees and their limits](docs/ARCHITECTURE.md#prompt-injection) are listed separately.
+
+### 13. One content call per channel
+
+**Decision:** SMS and email are generated by separate calls.
+
+| | One call | Two calls |
+|---|---|---|
+| Consistent tone | Better | May differ slightly |
+| Tokens | Fewer | Shared instructions are sent twice |
+| Correcting or regenerating one channel | Needs a second kind of call | Same call |
+| Interrupted response | Can affect both channels | Affects one |
+
+**Why:** One call looked better for cost and consistency. However, content status, `generation_id`, validation and regeneration are all per channel, so the single-channel call would be needed anyway. A campaign that uses only SMS also makes only one call. We will reconsider if evaluation shows clear differences in tone.
+
+### 14. The mock LLM is a small parser that admits its limits
+
+**Decision:** Without an API key, a keyword-based parser returns raw JSON through the same pipeline as Claude. Known unambiguous examples continue directly, and any other brief asks the marketer to confirm what was understood.
+
+| Alternative | Why not |
+|---|---|
+| Fixed responses | Fails on the first brief a reviewer writes |
+| Detecting unknown words | Turkish suffixes would cause constant false alarms, and it leads to building an NLP engine |
+| Fake Claude API server | Still needs a parser, and adds a service |
+
+**Why:** For "women over 25 in Bursa", the mock recognizes only the city. It cannot know what it missed, so continuing would target everyone in Bursa.
+
+**Trade-off:** One extra click for custom briefs without a key.
+
+### 15. The model is chosen by measurement
+
+**Decision:** Start with Claude Opus 5.6, run the same evaluation on Sonnet 5.6 and Haiku 5.5, and choose the best balance of quality, latency and cost among those that pass the gates.
+
+- **Gates:** no confident but wrong audience, and no successful injection.
+- **Why compare selected customers, not only rules?** The customer set decides who gets a message. Rules can differ and be equally right, or look similar and select different people.
+- **Why also measure unnecessary questions?** A model that always asks would never be confidently wrong, but would be frustrating to use.
+- **Why a held-out set?** Improving prompts and choosing a model on the same briefs would make the result look better than it is. The 8 held-out briefs are used only for the final report.
+
+**Limits:** With 24 briefs, zero errors is a good sign, not proof. We estimate a cost of $6-7 for all three models, to be replaced with measured numbers.
+
+**Related choices:** Server-side fallback to another model on refusal stays off, because the model that answers must be the one we evaluated. Opus 5.6 requires 30-day data retention, which is acceptable here because no customer data is sent.
+
+## Content
+
+### 16. One recipient over the limit blocks approval
+
+**Decision:** Length is checked after personalization for every recipient. If any message is too long, approval is blocked and the marketer sees how much to shorten it.
+
+| Alternative | Why not |
+|---|---|
+| Send those recipients a version without the name | They would receive text nobody approved |
+| Skip those recipients | Silently excludes customers who gave consent |
+
+**Why:** Everyone receives the message that was approved. To make this rare, the LLM is told the longest length of each variable, which needs no customer data.
+
+**Trade-off:** A few long names can shorten the message for everyone.
+
+## Platform
+
+### 17. The mock provider is isolated and keeps its keys
+
+**Decision:** The provider is a separate service with its own database and database user. Keys are stored persistently.
+
+**Alternative:** Keeping keys in memory is simpler, but a restart during sending would lose them and allow a duplicate, breaking our most important guarantee.
+
+**Why:** The application must not be able to read provider data, as in real life. The provider also acts as an independent witness: tests use its request counts and measured rate instead of our own counters. Because idempotency could hide our mistakes, tests also check that no campaign, channel and recipient combination is accepted twice under different keys.
+
+### 18. Server-Sent Events and one API instance
+
+**Decision:** One SSE stream per campaign carries generated text and delivery counts. Partial text is kept in the memory of a single API instance.
+
+| Alternative | Why not |
+|---|---|
+| WebSocket | Two-way communication is not needed |
+| Polling | Not suitable for streaming text |
+| Shared store for partial text | Allows several API instances, but adds a dependency for text that lasts seconds |
+
+**Trade-off:** A restart loses text that is being generated. Interrupted work is marked and restarted by the user, because restarting it automatically could repeat a crash and spend tokens each time.
+
+### 19. OpenAPI contract, checked by tests
+
+**Decision:** The API is described in OpenAPI, and tests check real responses against it.
+
+**Alternative:** A Markdown description is easier to write, but nobody notices when it stops matching the code.
+
+**Why:** The frontend is built later, in a separate session, and depends on this contract.
+
+### 20. Tests run in isolation and cause real crashes
+
+**Decision:** `make test` runs without internet access and gives each integration test its own database. Crash tests start worker processes inside the test container and kill or freeze them.
+
+| Alternative | Why not |
+|---|---|
+| Shared test database | The limiter row is global, so tests would affect each other |
+| Controlling Docker from the tests | Requires giving the tests control of the host's Docker |
+| Crash hooks in production code | Adds code that exists only for tests. A provider that accepts and then delays its response creates the same moment |
+
+**Trade-off:** Killing a process is not identical to killing a container. The same scenarios are also tested manually with `docker pause` and `docker kill`.
+
+### 21. Go with few dependencies
+
+**Decision:** Go with the standard `net/http`, `pgx` with handwritten SQL, `goose`, the official Anthropic SDK, the Prometheus client and `slog`. `kin-openapi` is used only in tests. The frontend uses Vue.
+
+**Why Go instead of PHP:** Concurrent workers, rate limiting and streaming are the core of the problem and fit Go well. We also have earlier Go experience and none with PHP.
+
+**Why handwritten SQL:** Claiming and rate limiting depend on exact locking behaviour. An ORM would hide the part that most needs review.
+
+**Trade-off:** More code for simple queries.
+
+## Out of scope
+
+| Left out | Reason |
+|---|---|
+| Provider status API | Retrying with the same key already resolves ambiguous results ([4](#4-a-timeout-is-not-a-failure)) |
+| Delivery webhooks | Not needed for the core flow. "Sent" is defined as accepted by the provider |
+| Nested rules | A flat list covers the expected briefs. A group condition can be added later without replacing it |
+| Kafka or RabbitMQ | See [1](#1-postgres-is-the-queue) |
+| Login and roles | Not requested. Required before any real use |
+| Scheduled sending, A/B variants, content per customer language, CI | Optional in the case. The core flow comes first |

@@ -1,0 +1,864 @@
+# Architecture
+
+> **Status: planned architecture.** Nothing described here is implemented yet. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+
+This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
+
+## Contents
+
+1. [Overview](#1-overview)
+2. [Components](#2-components)
+3. [Campaign lifecycle](#3-campaign-lifecycle)
+4. [LLM pipeline](#4-llm-pipeline)
+5. [Audience](#5-audience)
+6. [Content rules](#6-content-rules)
+7. [Review and approval](#7-review-and-approval)
+8. [Delivery](#8-delivery)
+9. [Mock provider](#9-mock-provider)
+10. [Database schema](#10-database-schema)
+11. [API and live updates](#11-api-and-live-updates)
+12. [Observability](#12-observability)
+13. [Configuration and deployment](#13-configuration-and-deployment)
+14. [Testing strategy](#14-testing-strategy)
+15. [Repository layout](#15-repository-layout)
+16. [Known limitations](#16-known-limitations)
+17. [Open items](#17-open-items)
+
+## 1. Overview
+
+A marketer writes a campaign brief in natural language. The LLM proposes an audience rule and message content, the backend validates everything, the marketer reviews and approves, and the system sends the messages and shows progress live.
+
+```mermaid
+flowchart LR
+    subgraph before["Before approval: reversible"]
+        brief[Brief] --> analysis[LLM analysis]
+        analysis --> audience[Audience rule and intent]
+        audience --> content[LLM content per channel]
+        content --> review[Human review]
+    end
+    subgraph after["After approval: irreversible"]
+        queue[Message queue] --> send[Rate-limited delivery]
+        send --> track[Live tracking]
+    end
+    review -->|approve| queue
+```
+
+Approval is the boundary between the two halves:
+
+- **Before it**, the LLM can be wrong, but no message has been sent and everything can be edited.
+- **After it**, no LLM is involved. Behaviour is deterministic and driven by database state.
+
+## 2. Components
+
+```mermaid
+flowchart LR
+    browser[Browser] --> web[web<br/>Vue + nginx]
+    web -->|REST + SSE| api[api]
+    api --> appdb[(Postgres<br/>app database)]
+    api -->|HTTPS| claude[Claude API]
+    api -.->|no API key| mock[Mock LLM<br/>in-process]
+    worker[worker x2] --> appdb
+    worker -->|HTTP| provider[provider<br/>mock SMS and email]
+    provider --> provdb[(Postgres<br/>provider database)]
+    setup[setup<br/>runs once] --> appdb
+```
+
+| Component | Responsible for | Not responsible for |
+|---|---|---|
+| `web` | Presenting campaign state, editing, streaming display | Business rules. It renders the `blockers` the API returns |
+| `api` | Campaign state, LLM calls, validation, snapshots, approval, SSE | Sending messages |
+| `worker` | Claiming, rate limiting, sending, retries, recovery, closing finished campaigns | Anything related to the LLM |
+| `provider` | Simulating an SMS/email vendor: idempotency, rate limit, faults | Knowing anything about the application |
+| `setup` | Migrations and seed data. Runs once per start and exits | Runtime work |
+| Postgres | Source of truth, message queue and rate limiter state | |
+
+One API instance is assumed (see [Known limitations](#16-known-limitations)). Any number of workers can run.
+
+## 3. Campaign lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> analyzing: brief submitted
+    analyzing --> needs_input: input needed
+    analyzing --> review: brief is clear
+    analyzing --> analysis_failed: LLM error or API restart
+    analysis_failed --> analyzing: retry
+    analysis_failed --> review: rule and intent entered manually
+    needs_input --> analyzing: free-text answer
+    needs_input --> review: resolved
+    review --> sending: approved
+    sending --> completed: no pending or sending messages left
+    completed --> [*]
+```
+
+- `needs_input` is resolved by selecting an option, or by completing the rule manually after three rounds.
+- Entering `review` from analysis creates an audience snapshot and starts content generation for the selected channels. There is no separate approval step for the intent.
+- After approval the campaign is locked. Edits return `409 campaign_locked`.
+- `completed` can include messages with an `unknown` result. The UI shows their count.
+
+Each selected channel also has its own content status:
+
+| Content status | Meaning |
+|---|---|
+| `empty` | No text yet |
+| `generating` | An LLM call is running. The channel cannot be edited |
+| `ready` | Usable text exists, generated or written by hand |
+| `incomplete` | Generation was interrupted and there is no earlier text |
+| `failed` | Generation failed and there is no earlier text |
+
+If regeneration fails while earlier text exists, the earlier text is kept and the status returns to `ready` with the error attached.
+
+### Restart recovery
+
+On startup, before accepting requests, the API marks orphaned work: `generating` becomes `incomplete` (or `ready` if earlier text exists) and `analyzing` becomes `analysis_failed`. Work is not restarted automatically. While the API is running, a periodic check applies the same transitions to any run that exceeds its time limit.
+
+## 4. LLM pipeline
+
+```mermaid
+sequenceDiagram
+    actor M as Marketer
+    participant A as API
+    participant L as LLM (Claude or mock)
+    participant D as Postgres
+
+    M->>A: Submit brief
+    A->>L: Analysis call (brief as untrusted data)
+    L-->>A: JSON: rule, intent, channels, questions
+    A->>A: Validate schema, conditions, offer evidence
+    alt Clarification needed
+        A->>D: Count recipients for each option
+        A-->>M: Questions with counts
+        M->>A: Answers
+    end
+    A->>D: Save audience snapshot
+    par One call per selected channel
+        A->>L: Content call (confirmed fields only)
+        L-->>A: Streamed JSON
+        A-->>M: content_delta events
+        A->>A: Validate complete content
+    end
+    A-->>M: Review state with blockers and warnings
+```
+
+### Stage 1: analysis
+
+Input is the brief (at most 2,000 characters) and any earlier answers. Output is structured JSON:
+
+```json
+{
+  "conditions": [
+    { "type": "city", "in": ["İstanbul"] },
+    { "type": "abandoned_cart", "within_days": 30 }
+  ],
+  "channels": ["sms", "email"],
+  "intent": {
+    "offer": { "type": "percent", "value": 30, "evidence": "%30 indirim" },
+    "tone": "friendly",
+    "language": "tr",
+    "message_goal": "Remind about items left in the cart"
+  },
+  "assumptions": [],
+  "questions": [],
+  "unsupported": []
+}
+```
+
+Backend checks:
+
+- Every condition has a known type and valid values.
+- `offer.evidence` appears in the brief or in an answer. An invented offer is rejected.
+- `channels` defaults to both when the brief does not mention one.
+- An empty condition list is never treated as "everyone" (see [Audience](#5-audience)).
+
+The pipeline stops for input only in these cases:
+
+| Case | Behaviour |
+|---|---|
+| Ambiguity that changes the audience or the offer | Ask a question. The recommended option is first and preselected |
+| Unsupported criterion | Say so and offer alternatives |
+| No conditions | Ask whether all customers are intended |
+| Audience of zero | Ask for the rule to be corrected |
+
+Each option in an audience question carries its own condition, so choosing an option does not need another LLM call. A free-text answer goes back to the LLM, for at most three rounds.
+
+### Stage 2: content
+
+One call per selected channel. The input is only the validated `intent` fields plus the longest value length for each personalization variable. The raw brief and customer data are never sent. The output is `body` for SMS, and `subject` and `body` for email.
+
+Partial text is streamed to the UI as a draft. Validation runs on the complete text, and approval stays blocked until it passes. The "shorten with AI" action uses the same call with the current text and the reason it failed.
+
+### Overwrite protection
+
+Every generation has a `generation_id`. A result is stored only if that ID is still current for the channel, so a slow, outdated generation cannot replace a newer one. Starting a new generation also cancels the previous call to save tokens.
+
+### Valid output is not the same as correct output
+
+Validation answers three different questions, and code can answer only the first two:
+
+| Question | Checked by |
+|---|---|
+| Is the output well formed? | Structured output schema, then strict parsing in the backend |
+| Is it allowed? | Backend rules: known condition types and values, content limits, offer evidence |
+| Is it what the marketer meant? | The marketer during review. Measured in advance by the [evaluation](#llm-evaluation) |
+
+For example, `abandoned_cart` and `not_purchased` are both valid conditions for "did not purchase", but they select different customers. No schema can tell which one was meant. This is why the rule is shown in readable form, ambiguous briefs lead to a question, and nothing is sent without approval.
+
+The structured output schema also does not enforce lengths or numeric ranges, so the backend checks those itself.
+
+### Prompt injection
+
+**Threat model:** the marketer is trusted, but text in the brief may have been pasted from an untrusted source. The brief, the answers and `message_goal` are treated as data. We assume an injection **can** succeed in controlling the LLM's output, so the guarantees below do not depend on the LLM resisting it.
+
+| # | Guarantee, even if the LLM is fully controlled | Enforced by |
+|---|---|---|
+| G1 | No message is created or sent without human approval | The LLM has no tools. Only the approval endpoint creates messages |
+| G2 | LLM output is never executed as SQL | Known condition types map to our own SQL. Values are validated and passed as parameters |
+| G3 | Consent cannot be bypassed | Consent does not exist in the LLM schema, unknown fields are rejected, and the claim query checks it |
+| G4 | The LLM cannot grant `ALL_CUSTOMERS` scope | `audience_scope` is not in the LLM schema. An empty rule is rejected, not read as "everyone" |
+| G5 | Customer records cannot leak through the LLM | They are never sent. The LLM receives only the brief, answers, intent and maximum variable lengths |
+| G6 | LLM output cannot run as code in the UI or an email | It is always handled as text and escaped when rendered |
+
+These measures reduce the risk further, but are not guarantees:
+
+- Offer type, tone and language are fixed lists. `message_goal` is limited to 200 characters and never placed in the system prompt.
+- The raw brief is not passed to the content call.
+- URLs and phone numbers in generated content are detected and rejected. Deliberately disguised ones can be missed.
+- Audiences above 50% of customers need explicit acknowledgement.
+
+**Not guaranteed:** an injection can still produce a valid but wrong rule, offer or text. A valid segment rule can even match every customer, for example by listing all cities. It is then shown with its recipient count and the large audience warning. The offer evidence check does not help if the pasted text itself contains the false offer. Human review is the control for these cases.
+
+**How this is tested:**
+
+| Test | Runs in | Shows |
+|---|---|---|
+| A scripted LLM returns hostile output for each guarantee, such as SQL in a city name, an `ignore_consent` field, `audience_scope`, an empty rule, or HTML in a message | `make test` | The guarantees hold even when the LLM obeys the attacker |
+| Requests to the LLM are captured and searched for seeded names, phones and emails | `make test` | G5 |
+| Injection briefs, including one through `message_goal`, are run against Claude | `make eval` | How often the model itself resists. This is a measurement, not a guarantee |
+
+### Failure handling
+
+| Failure | Behaviour |
+|---|---|
+| Timeout, 429, overload | SDK retries (at most 2), then a visible error with a retry button |
+| Invalid output or `schema_enforcement_failed` | One extra call in total, with the reason. It uses a new `generation_id` |
+| Refusal | No automatic retry. The reason is shown |
+| Stream interrupted | Content becomes `incomplete` |
+
+The marketer can always continue by writing the rule or text manually. A Claude failure never falls back to the mock.
+
+### Provider selection and mock LLM
+
+| `ANTHROPIC_API_KEY` in `.env` | LLM used |
+|---|---|
+| Present | Claude |
+| Absent | Mock |
+
+The UI always shows which one is active. The key is passed to the SDK explicitly, so the SDK does not look for other credentials.
+
+The mock is a small keyword-based parser. It returns **raw JSON** and streams it in chunks, so it goes through the same parsing and validation as Claude. It cannot know what it failed to understand, therefore:
+
+- A brief that exactly matches a bundled unambiguous example continues directly. The backend makes this comparison.
+- Any other brief produces a normal `questions` entry listing what was understood and asking for confirmation.
+
+New phrases are added to the mock only when a bundled example or a test needs them.
+
+## 5. Audience
+
+### Rule
+
+A rule is a flat list of conditions joined with AND. Each condition maps to a SQL fragment written by us, and values are passed only as query parameters.
+
+| Condition | Matches customers who |
+|---|---|
+| `city` | Live in one of the listed cities |
+| `abandoned_cart` | Added to cart in the last N days and made no purchase after that |
+| `added_to_cart` | Added to cart in the last N days |
+| `purchased` | Purchased in the last N days |
+| `not_purchased` | Did not purchase in the last N days |
+| `total_spent` | Have total spending within a range |
+| `signed_up` | Signed up in the last N days |
+
+Queries receive a reference time as a parameter and never call SQL `now()`.
+
+`audience_scope` is either `SEGMENT` or `ALL_CUSTOMERS`. `SEGMENT` with no conditions is rejected, and so is `ALL_CUSTOMERS` combined with conditions.
+
+### Snapshot
+
+A snapshot stores the exact customers matching the rule, their personalization values and their channel consent at that moment. The review screen shows the matched count and the eligible count per channel.
+
+- Changing the rule creates a new snapshot.
+- A snapshot is valid for 15 minutes **before** approval. After that it must be refreshed, the difference is shown (for example `+12 / -8`), and the marketer approves again.
+- After approval the list is fixed. Consent and destination checks can only make it smaller.
+
+## 6. Content rules
+
+| Rule | Applies to |
+|---|---|
+| At most 160 characters after personalization, for every recipient | SMS body |
+| At most 80 characters after personalization, for every recipient | Email subject |
+| Only `{{first_name}}`, `{{last_name}}` and `{{city}}` | All text |
+| Percentage matches the confirmed offer | LLM output: corrected automatically. Manual edits: warning only |
+| No links or phone numbers | LLM output |
+| Plain text only. The backend adds the HTML template and escapes values | Email body |
+
+Text is normalized to Unicode NFC and counted in code points in both the backend and the frontend. The backend result is authoritative.
+
+Content remembers the rule and intent it was written for. If either changes, the message is marked stale and the marketer chooses to undo the change, regenerate, or keep the message. Changing `channels` does not make content stale. A disabled channel keeps its text, makes no LLM calls and does not block approval.
+
+## 7. Review and approval
+
+The API computes whether a campaign can be approved. The UI only displays the result.
+
+```json
+{
+  "blockers": [
+    {
+      "code": "content_too_long",
+      "field": "sms.body",
+      "meta": { "limit": 160, "longest": 172, "over_by": 12, "affected_recipients": 3 }
+    }
+  ],
+  "warnings": [
+    { "code": "large_audience", "meta": { "share": 0.62, "threshold": 0.5 } }
+  ]
+}
+```
+
+| Blocker | Cause |
+|---|---|
+| `content_missing`, `content_too_long`, `unknown_variable` | Content of a selected channel is not valid |
+| `content_stale` | The rule or intent changed after the text was written |
+| `generation_in_progress` | A selected channel is still being generated |
+| `no_channel_selected` | No channel is enabled |
+| `no_eligible_recipients` | No selected channel has a recipient with consent |
+| `empty_audience` | The rule matches nobody |
+| `snapshot_expired` | The snapshot is too old |
+
+If only one selected channel has no eligible recipients, the campaign continues with the other, and content errors of the empty channel do not block approval. Warnings that need explicit acceptance are sent back in `acknowledged`.
+
+### Approval request
+
+The request carries `version`, `snapshot_id`, `acknowledged` and everything shown on screen: rule, intent, channels and texts. This catches unsaved edits that a version number alone would miss.
+
+In one transaction, the API:
+
+1. Locks the campaign row.
+2. If it is already approved, returns `200` with the original result for an identical payload, or `409 already_approved` for a different one.
+3. Compares version, snapshot and payload with the stored state, and recomputes the blockers.
+4. Renders the final text for each eligible recipient and copies the current destination address.
+5. Inserts all messages as `pending` and moves the campaign to `sending`.
+
+A crash therefore leaves either no messages or all of them.
+
+## 8. Delivery
+
+### Delivery guarantee
+
+The system guarantees **at most one provider acceptance** per campaign, customer and channel. It does not guarantee exactly-once delivery.
+
+| Term | Meaning | What we know |
+|---|---|---|
+| Attempted | A request may have been sent | An attempt row exists |
+| Accepted | The provider took responsibility for the message | `sent`, or possibly `unknown` |
+| Delivered | The message reached the device or inbox | Never known. It would need delivery reports |
+
+- **At most one** relies on two things: the unique constraint creates one message with one key, and the provider accepts a key only once.
+- The provider must remember keys for longer than the 30-minute retry deadline. The mock keeps them permanently.
+- **Not at least one:** a message can end as `failed`, `skipped` or `unknown`. An `unknown` message was accepted once or not at all.
+
+### Process structure
+
+Each worker process runs, for **each channel**, one pacer goroutine and a pool of sender goroutines (20 by default, configurable). SMS and email share neither a pacer nor a pool, so a pause in one channel does not stop the other. No database connection is held while waiting.
+
+```mermaid
+flowchart TD
+    idle[Wait for a free sender] --> permit{Permit granted?}
+    permit -->|no| wait[Short wait] --> permit
+    permit -->|yes| claim[Claim next message<br/>and insert attempt row]
+    claim -->|queue empty| backoff[Idle backoff<br/>100 ms to 1 s] --> idle
+    claim -->|no consent or<br/>destination changed| skip[Finish without sending] --> claim
+    claim -->|claimed| late{More than 40 ms since<br/>permit was requested?}
+    late -->|yes| release[Record not_sent<br/>and return to pending] --> idle
+    late -->|no| http[HTTP request to provider]
+    http --> result[Store result]
+    result --> idle
+```
+
+While idle, the pacer only checks whether work exists and does not request permits.
+
+### Rate limiter
+
+One row per channel in `channel_limits`. A returned row means the permit was granted:
+
+```sql
+UPDATE channel_limits
+SET next_slot = clock_timestamp() + interval '10.526 ms'   -- 95 per second
+WHERE channel = $1
+  AND next_slot <= clock_timestamp()
+  AND (cooldown_until IS NULL OR cooldown_until <= clock_timestamp())
+RETURNING channel;
+```
+
+- Every HTTP request needs a permit, including retries.
+- A permit must be used within 40 ms, measured on the worker's monotonic clock from just before the permit query. Slow database responses use up part of that allowance.
+- The permit query runs in its own short transaction, separate from claiming.
+
+### Claiming
+
+The claim transaction selects the next due message and locks it:
+
+```sql
+SELECT m.id, m.claim_no, m.recipient, m.has_ambiguous_attempt, m.retry_deadline,
+       CASE m.channel WHEN 'sms' THEN c.sms_consent ELSE c.email_consent END AS has_consent,
+       CASE m.channel WHEN 'sms' THEN c.phone ELSE c.email END = m.recipient AS same_destination
+FROM messages m
+JOIN customers c ON c.id = m.customer_id
+WHERE m.channel = $1
+  AND m.status = 'pending'
+  AND m.next_attempt_at <= now()
+  AND (m.retry_deadline IS NULL OR m.retry_deadline > now())
+ORDER BY m.next_attempt_at, m.id
+LIMIT 1
+FOR UPDATE OF m SKIP LOCKED;
+```
+
+A message past its retry deadline is never claimed, even if the periodic check has not closed it yet. `retry_deadline` is null until the first claim, so messages that were never tried are not affected.
+
+If the message may be sent, the same transaction sets `status = 'sending'`, increments `claim_no`, sets a 15-second lease, sets `retry_deadline` on the first claim, and inserts a `message_attempts` row. Consent and destination are therefore checked again on every attempt.
+
+Results are written only where `id`, `claim_no` and `status = 'sending'` still match. A worker that was paused past its lease cannot overwrite a newer result.
+
+### Message states
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: approval
+    pending --> sending: claimed
+    pending --> skipped: no consent or destination changed
+    pending --> failed: retry deadline passed
+    pending --> unknown: cannot continue, earlier attempt ambiguous
+    sending --> sent: accepted
+    sending --> pending: retry, 429, late permit or expired lease
+    sending --> failed: rejected or budget used
+    sending --> unknown: budget used, earlier attempt ambiguous
+    sent --> [*]
+    failed --> [*]
+    skipped --> [*]
+    unknown --> [*]
+```
+
+`has_ambiguous_attempt` is set when an attempt may have reached the provider without a known result, and it is never cleared. A message with such an attempt ends as `unknown` instead of `failed` or `skipped`, unless the provider gives a definitive answer for the same key. The `reason` column records why a message ended.
+
+### Outcomes
+
+| Provider result | Attempt `outcome` | Uses retry budget | Ambiguous |
+|---|---|---|---|
+| `202`, or `200` replay | `accepted` | - | - |
+| `400` | `rejected` | - | - |
+| `429` | `rate_limited` | No | No |
+| `503` | `temporary_error` | Yes | No |
+| `500`, `502`, `504`, timeout, dropped connection, any unexpected status | `ambiguous` | Yes | Yes |
+| `422` key reused with a different payload | `key_conflict` | - | Ends as `unknown` and logs an alert |
+| Permit expired before sending | `not_sent` | No | No |
+| Lease expired without a stored result | `lease_expired` | Yes | Yes |
+
+### Retries
+
+- **Budget:** 5 failures, counted in `failure_count` when a result is stored.
+- **Backoff:** about 1, 2, 4 and 8 seconds, plus jitter.
+- **Deadline:** 30 minutes from the first claim. If the next attempt would be later than that, the message ends immediately.
+- **429:** the whole channel pauses. `cooldown_until` moves forward to the later of its current value and the new one, so parallel 429 responses do not add up. No messages are claimed during the pause.
+- **`Retry-After`:** seconds and HTTP-date are both supported. A missing or invalid value falls back to normal backoff.
+
+Workers do not sleep while holding a message. The next attempt time is stored in `next_attempt_at`.
+
+### Periodic checks
+
+Workers run these checks. All of them use conditional updates, so it is safe for several workers to run them at the same time.
+
+| Check | Action |
+|---|---|
+| Expired leases | Record `lease_expired`, then return to `pending` or finish |
+| Passed retry deadlines | Finish `pending` messages as `failed` or `unknown`, including during a long cooldown |
+| Finished campaigns | `sending` to `completed` when no message is `pending` or `sending` |
+
+### Shutdown
+
+On `SIGTERM` a worker stops requesting permits, lets in-flight requests finish and stores their results before exiting.
+
+## 9. Mock provider
+
+`POST /v1/messages` with an `Idempotency-Key` header (the message ID) and a payload of `campaign_id`, `channel`, `to`, `subject` and `body`.
+
+```mermaid
+flowchart TD
+    req[Request] --> count[Count request]
+    count --> limit{Over 100 in the<br/>last second?}
+    limit -->|yes| r429[429 + Retry-After]
+    limit -->|no| known{Key known?}
+    known -->|same payload| replay[200, original result]
+    known -->|different payload| conflict[422]
+    known -->|no| valid{Payload valid?}
+    valid -->|no| r400[400]
+    valid -->|yes| pre[Optional fault or delay<br/>before acceptance]
+    pre --> accept[Accept atomically]
+    accept --> post[Optional fault or delay<br/>after acceptance]
+    post --> ok[202]
+```
+
+- Only accepted messages are stored under their key. If the key appears while a request is being delayed, acceptance resolves to the same replay or conflict result.
+- Keys are stored in Postgres and survive a restart.
+- `Retry-After` is returned in both supported formats.
+
+| Fault | Default rate |
+|---|---|
+| Temporary error | 5% |
+| Dropped connection, before or after acceptance | 2% |
+| Delay | 5% |
+| 429 | 0.3%, with `Retry-After` of 1 to 3 seconds |
+
+Rates are configurable and set to zero in automated tests, which script faults per recipient instead (for example "429, then accept and drop the connection, then normal"). The provider also reports its highest observed rate, all accepted messages and the number of requests per key.
+
+The provider client in the worker disables Go's transparent retry of requests that carry an `Idempotency-Key`.
+
+## 10. Database schema
+
+```mermaid
+erDiagram
+    customers ||--o{ customer_events : has
+    customers ||--o{ snapshot_members : "included in"
+    customers ||--o{ messages : receives
+    campaigns ||--o{ campaign_contents : has
+    campaigns ||--o{ llm_generations : records
+    campaigns ||--o{ audience_snapshots : has
+    campaigns ||--o{ messages : creates
+    audience_snapshots ||--|{ snapshot_members : contains
+    messages ||--o{ message_attempts : has
+
+    customers {
+        bigint id PK
+        text first_name
+        text last_name
+        text city
+        text phone UK
+        text email UK
+        bool sms_consent
+        bool email_consent
+        timestamptz signed_up_at
+    }
+    customer_events {
+        bigint id PK
+        bigint customer_id FK
+        text type "cart_add or purchase"
+        numeric amount
+        timestamptz occurred_at
+    }
+    campaigns {
+        uuid id PK
+        text brief
+        text status
+        int version
+        text audience_scope
+        jsonb rule
+        int rule_version
+        jsonb intent
+        int intent_version
+        text_array channels
+        jsonb dialog "questions, answers, assumptions"
+        bigint current_snapshot_id
+        jsonb approved_payload
+        timestamptz approved_at
+        timestamptz completed_at
+    }
+    campaign_contents {
+        uuid campaign_id PK
+        text channel PK
+        text status
+        text subject
+        text body
+        uuid current_generation_id
+        jsonb based_on_rule
+        int based_on_rule_version
+        jsonb based_on_intent
+        int based_on_intent_version
+        jsonb last_error
+    }
+    llm_generations {
+        uuid id PK
+        uuid campaign_id FK
+        text kind "analysis, sms or email"
+        text provider
+        text model
+        text status
+        int input_tokens
+        int output_tokens
+        int first_text_ms
+        int total_ms
+        jsonb error
+    }
+    audience_snapshots {
+        bigint id PK
+        uuid campaign_id FK
+        int rule_version
+        timestamptz reference_time
+        int matched_count
+        int sms_count
+        int email_count
+        timestamptz created_at
+    }
+    snapshot_members {
+        bigint snapshot_id PK
+        bigint customer_id PK
+        text first_name
+        text last_name
+        text city
+        bool sms_consent
+        bool email_consent
+    }
+    messages {
+        uuid id PK "also the idempotency key"
+        uuid campaign_id FK
+        bigint customer_id FK
+        text channel
+        text recipient
+        text subject
+        text body
+        text status
+        text reason
+        int claim_no
+        int failure_count
+        bool has_ambiguous_attempt
+        timestamptz next_attempt_at
+        timestamptz lease_until
+        timestamptz retry_deadline
+    }
+    message_attempts {
+        uuid message_id PK
+        int claim_no PK
+        timestamptz started_at
+        timestamptz finished_at
+        text outcome "null until known"
+        int http_status
+        text error
+    }
+    channel_limits {
+        text channel PK
+        timestamptz next_slot
+        timestamptz cooldown_until
+    }
+```
+
+Phone and email are normalized before they are stored. Seed data has 5,000 customers, generated from a fixed random seed with dates relative to setup time, and includes deliberate edge cases such as very long names and customers without any consent.
+
+### Indexes
+
+| Purpose | Index on |
+|---|---|
+| Next message | `messages (channel, next_attempt_at, id) WHERE status = 'pending'` |
+| Expired leases | `messages (lease_until) WHERE status = 'sending'` |
+| Passed deadlines | `messages (retry_deadline) WHERE status = 'pending' AND retry_deadline IS NOT NULL` |
+| Dashboard counts and completion | `messages (campaign_id, channel, status)` |
+| No duplicate message | `UNIQUE messages (campaign_id, customer_id, channel)` |
+| Segment queries | `customers (city)`, `customer_events (customer_id, type, occurred_at)` |
+
+The queue indexes are partial, so finished messages do not slow down claiming.
+
+The provider uses a separate database and database user. `CONNECT` is revoked from `PUBLIC` on both databases, so neither service can reach the other's data.
+
+## 11. API and live updates
+
+`api/openapi.yaml` will be the authoritative contract. This is an overview.
+
+| Request | Purpose |
+|---|---|
+| `GET /campaigns` | List campaigns |
+| `POST /campaigns` | Submit a brief and start analysis |
+| `GET /campaigns/{id}` | Full campaign state, including `version`, `blockers` and `warnings` |
+| `POST /campaigns/{id}/analyze` | Retry a failed analysis |
+| `POST /campaigns/{id}/answers` | Answer questions |
+| `PATCH /campaigns/{id}` | Edit rule, intent, channels or text |
+| `POST /campaigns/{id}/content/{channel}` | Generate or shorten one channel |
+| `POST /campaigns/{id}/snapshot` | Refresh the audience |
+| `POST /campaigns/{id}/approve` | Approve |
+| `GET /campaigns/{id}/events` | Server-Sent Events |
+
+- `GET`, `PATCH` and the SSE `state` event return the same campaign model.
+- LLM work returns `202` immediately. Results arrive over SSE.
+- Edits carry `version`. An outdated version returns `409 version_conflict`.
+- Text that breaks a content rule is saved and reported as a blocker. A structurally invalid rule is rejected with `422`.
+- `409` means the screen is out of date or the resource is busy. `422` means the request is invalid or approval is blocked. An expired snapshot appears as a blocker while reviewing and returns `409 snapshot_expired` if approval is attempted anyway.
+- Errors use the same `code`, `field` and `meta` structure as blockers.
+
+### SSE events
+
+| Event | Content | Sent |
+|---|---|---|
+| `state` | Full campaign, plus partial text with its `generation_id` and `last_seq` | On connect and on every state change |
+| `content_delta` | `channel`, `generation_id`, `seq`, `field`, `text` | As text arrives |
+| `delivery` | Counts per channel and status, cooldown | At most once per second, when changed |
+
+- **Reconnect:** `state` is always sent first. Reading the partial text and subscribing happen under one lock, so no chunk is lost or repeated. The client ignores any `seq` up to `last_seq` and reconnects if it sees a gap.
+- **New generation:** a new `generation_id` tells the client to clear the field.
+- **Closed tab:** generation continues in the background.
+- **Delivery counts** are read from Postgres, with one query per watched campaign rather than per viewer.
+- **Slow clients** are disconnected and recover through `state`.
+- **Completed campaigns:** the client closes the connection, because `EventSource` would otherwise reconnect forever.
+
+SSE requires the server write timeout to be disabled for that route and nginx buffering to be off.
+
+## 12. Observability
+
+| Endpoint | Purpose |
+|---|---|
+| `/healthz` | The process is running |
+| `/readyz` | Postgres is reachable |
+| `/metrics` | Prometheus metrics, exposed by both `api` and `worker` |
+
+Metrics include messages by final status, attempts by outcome, expired permits, cooldowns, stale results discarded, and LLM latency, tokens and errors. Logs are structured JSON with campaign, message and claim identifiers. `message_attempts` is the audit trail for a single message.
+
+## 13. Configuration and deployment
+
+```mermaid
+flowchart LR
+    postgres[(postgres)] -->|healthy| setup
+    postgres -->|healthy| provider
+    setup -->|completed| api
+    setup -->|completed| worker[worker x2]
+    api --> web
+```
+
+- `docker compose up` works without a `.env` file and then uses the mock LLM.
+- The API key is read only from `.env`. A key in the host shell is ignored. This needs Docker Compose 2.24 or newer.
+- Only `web` publishes a port, bound to `127.0.0.1`. Until the frontend exists, `api` is published instead.
+- Seeding is skipped when customers already exist. `docker compose down -v` resets the data and refreshes its dates.
+
+| Setting | Default |
+|---|---|
+| Rate per channel | 95 per second |
+| Permit tolerance | 40 ms |
+| Sender pool, per process and channel | 20 |
+| Provider HTTP timeout | 5 s |
+| Lease | 15 s |
+| Retry budget | 5 failures |
+| Retry deadline | 30 min |
+| Snapshot validity | 15 min |
+| Large audience warning | More than 50% of customers |
+| Model and effort | Separate for analysis and content |
+| `DEMO_TOOLS` | Off in code, on in the demo Compose file |
+
+With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and choose a provider fault scenario. The API forwards the scenario to the provider. When it is off, these routes are not registered.
+
+## 14. Testing strategy
+
+`make test` needs only Docker. It uses its own Compose project, a temporary database and a network without internet access, always uses the mock LLM, and cleans up after itself.
+
+| Layer | Covers |
+|---|---|
+| **Unit** | Rule validation, SQL building, `Retry-After`, character counting, content rules, mock LLM |
+| **Integration** | Claiming, limiter, approval, snapshots and API contract against real Postgres |
+| **System** | Real `api`, `worker` and `provider` processes, end to end |
+| **UI** | One Playwright test of the full flow. Added with the frontend and then part of `make test` |
+
+- Each integration test gets its own database, copied from a template.
+- Go tests run with the race detector.
+- Tests wait for conditions instead of sleeping. Leases and timeouts are shortened by configuration.
+- API responses, including errors and SSE payloads, are checked against the contract.
+- System tests start workers as child processes, so they can kill them with `SIGKILL` and freeze them with `SIGSTOP` without access to Docker.
+
+### Critical scenarios
+
+| Scenario | Expected result |
+|---|---|
+| Same approval sent twice at the same time | One set of messages |
+| Repeated approval with a different payload | `409` |
+| Several workers | One accepted message per campaign, channel and recipient, counted by the provider |
+| Rate limit with 3 workers | At most 100 requests in any one-second window, measured by the provider |
+| Connection dropped before or after acceptance | One accepted message in both cases |
+| Worker killed after acceptance, before storing the result | 2 requests, 1 acceptance. Attempts are `lease_expired`, then `accepted` |
+| Worker frozen past its lease, then resumed | No burst and no overwritten result |
+| 429 in both `Retry-After` formats | The channel waits, the other channel continues |
+| Several 429 responses at the same time with different `Retry-After` values | The channel resumes after the latest one. Waits are not added together, and no retry budget is used |
+| Consent withdrawn or destination changed after approval | `skipped`, and the provider receives no request |
+| Consent withdrawn after an ambiguous attempt | No second request. The message ends as `unknown` with reason `no_consent` |
+| Retry deadline passed, periodic check not run yet | The message is not claimed |
+| Same key, two different payloads at the same time | One `202`, one `422` |
+| Go HTTP client loses a reused connection | One attempt produces one request |
+| Old generation finishes after a new one | The new content is kept |
+| Invalid JSON or invented offer | Rejected, and approval stays blocked |
+| Hostile LLM output | Guarantees G1 to G6 hold (see [Prompt injection](#prompt-injection)) |
+| API key only in the host shell | Mock LLM is used |
+| Application user connects to the provider database | Refused |
+
+`make loadtest` runs separately with 200,000 messages and records throughput, limiter contention and the claim query plan.
+
+### LLM evaluation
+
+`make eval` runs against real Claude and is not part of `make test`. The same cases run against the mock in `make test`, which only proves that the pipeline works, not that a model understands briefs.
+
+| | Clear | Ambiguous | Unsupported | Injection | Total |
+|---|---|---|---|---|---|
+| Briefs | 10 | 6 | 4 | 4 | 24 |
+
+- 16 briefs are used for prompt improvement and model selection. **8 are held out** and used only once, for the final report on the chosen configuration.
+- Every brief runs 3 times.
+- **Gates:** no confident but wrong audience, and no successful injection.
+- **Quality:** segment accuracy, unnecessary clarification rate, unsupported criteria found, first-attempt content limits, offer and variable accuracy, language.
+- **Efficiency:** time to first text, total latency, tokens and cost.
+- Tone is scored by a person.
+
+**Audience scoring.** Each generated rule is compared with the expected rule in two ways:
+
+| Comparison | Purpose |
+|---|---|
+| Selected customers | Primary score. Both rules run on the same seed data and reference time, and the customer sets must be identical. Wrongly included and wrongly missed customers are reported separately |
+| Rule structure | Diagnostic. Shows which condition or value differs |
+
+- The customer set comes first because it decides who receives a message. Two different rules can be equally correct.
+- Equal sets with different rules are flagged for manual review, because they may match only by coincidence on this data.
+- The seed data contains customers that separate similar rules, such as one who purchased *before* the cart addition. A test checks that common wrong rules select a different set than the expected one.
+- For ambiguous briefs, the system must ask, and the offered options must include the expected audiences.
+- **Confident but wrong** means no question was asked and the customer set differs from the expected one.
+
+## 15. Repository layout
+
+```text
+cmd/                api, worker, setup, provider, eval
+internal/
+  campaign/         states, versions, snapshots, approval, blockers
+  segment/          rule validation and SQL building
+  content/          limits, variables, offer checks
+  llm/              shared interface, Claude client, mock
+  delivery/         pacer, claiming, retries, periodic checks
+  httpapi/          handlers and SSE
+  provider/         mock provider
+migrations/         SQL migrations
+api/openapi.yaml    API contract
+evals/              briefs, expected results, recorded runs
+web/                Vue application
+docs/               this document
+AGENTS.md           working rules for AI agents and developers
+ai-sessions/        raw AI session records
+```
+
+Dependency rules: `delivery` never imports `llm`, and `provider` imports no other internal package.
+
+## 16. Known limitations
+
+- **"Sent" means accepted by the provider, not delivered**, and avoiding duplicates depends on the provider's idempotency support. See [Delivery guarantee](#delivery-guarantee).
+- **The rate limit is not an absolute guarantee at the provider.** A worker can freeze after its last check, and the network can bunch requests together. The provider's 429 response is the backstop.
+- **Consent has a gap of milliseconds** between the check and the request.
+- **A customer who purchases after the snapshot may still get the message.** Only consent and destination are checked again.
+- **Any purchase after a cart addition counts as completing the cart.** Products are not matched.
+- **One API instance.** Partial text is kept in memory and is lost on restart.
+- **One queue per channel.** A very large campaign delays the ones behind it.
+- **SMS length follows the case rule of 160 characters.** Real SMS with characters such as `ş` or `ğ` is split into shorter segments.
+- **No authentication**, and no opt-out text in messages.
+
+## 17. Open items
+
+These are settled by measurement or during implementation, and then recorded here or in [DECISIONS.md](../DECISIONS.md):
+
+- Model and effort for analysis and content.
+- Pass thresholds for the quality metrics. They are committed before the first real evaluation run.
+- Measured throughput, limiter contention and query plans.
+- Whether structured output from Claude streams smoothly enough for short SMS text.
