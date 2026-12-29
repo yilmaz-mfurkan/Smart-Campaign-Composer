@@ -30,15 +30,16 @@ const (
 	faultDrop      = "drop" // close the connection without an answer
 	faultRateLimit = "429"
 	faultTemporary = "503"
+	faultRejected  = "400" // for example because the rules of the provider changed
 
 	maxDelayMS = 60_000
 )
 
-// The contract of the provider: 429 and 503 mean that this request did not cause
+// The contract of the provider: 400, 429 and 503 mean that this request did not cause
 // an acceptance, so they can only happen before it. They say nothing about
 // earlier requests with the same key. All other failures say nothing at all.
 var (
-	faultsBefore = []string{"", faultDrop, "500", "502", "504", faultRateLimit, faultTemporary}
+	faultsBefore = []string{"", faultDrop, "500", "502", "504", faultRateLimit, faultTemporary, faultRejected}
 	faultsAfter  = []string{"", faultDrop, "500", "502", "504"}
 )
 

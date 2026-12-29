@@ -255,7 +255,9 @@ func TestScriptValidation(t *testing.T) {
 		want       int
 	}{
 		{"valid", `{"recipient":"r","steps":[{"before":{"fault":"429"},"retry_after":"soon"},{"after":{"delay_ms":100,"fault":"502"}},{}]}`, http.StatusNoContent},
-		// The contract: these two are only possible before acceptance.
+		{"400", `{"recipient":"r","steps":[{"before":{"fault":"400"}}]}`, http.StatusNoContent},
+		// The contract: these three are only possible before acceptance.
+		{"400 after acceptance", `{"recipient":"r","steps":[{"after":{"fault":"400"}}]}`, http.StatusBadRequest},
 		{"503 after acceptance", `{"recipient":"r","steps":[{"after":{"fault":"503"}}]}`, http.StatusBadRequest},
 		{"429 after acceptance", `{"recipient":"r","steps":[{"after":{"fault":"429"}}]}`, http.StatusBadRequest},
 		{"unknown fault", `{"recipient":"r","steps":[{"before":{"fault":"fire"}}]}`, http.StatusBadRequest},
