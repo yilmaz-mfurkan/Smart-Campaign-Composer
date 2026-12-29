@@ -5,6 +5,11 @@ services:
     image: postgres:18.7-bookworm
     environment:
       POSTGRES_PASSWORD: test
+      APP_DB_PASSWORD: app
+      PROVIDER_DB_PASSWORD: provider
+    volumes:
+      # The same script as compose.yaml, so the tests cover the real setup.
+      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
     # In memory: fast, and gone when the container is.
     tmpfs: /var/lib/postgresql
     healthcheck:

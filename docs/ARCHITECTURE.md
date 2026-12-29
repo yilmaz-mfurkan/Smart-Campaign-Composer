@@ -663,7 +663,9 @@ Phone and email are normalized before they are stored. Seed data has 5,000 custo
 
 The queue indexes are partial, so finished messages do not slow down claiming.
 
-The provider uses a separate database and database user. `CONNECT` is revoked from `PUBLIC` on both databases, so neither service can reach the other's data.
+The provider uses a separate database and database user. `CONNECT` is revoked from `PUBLIC` on both databases, so neither service can reach the other's data. An init script of the Postgres container (`deploy/postgres/init.sh`) creates both databases and users when the data volume is empty.
+
+Each side owns its schema. `setup` migrates only the application database, and the provider creates its own tables when it starts.
 
 ## 11. API and live updates
 
