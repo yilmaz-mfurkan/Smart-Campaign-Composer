@@ -295,3 +295,23 @@ func ParseJSON(data []byte) (Rule, error) {
 	}
 	return Parse(in.Scope, in.Conditions)
 }
+
+// ParseParts reads a rule whose conditions are in several lists, such as the
+// certain ones and those of an answer. Like ParseSegment, it can never return a
+// rule for all customers.
+func ParseParts(parts ...[]byte) (Rule, error) {
+	var all []jsontext.Value
+	for _, part := range parts {
+		var list []jsontext.Value
+		// A null would be read as an empty list, and a condition would be missing.
+		if err := json.Unmarshal(part, &list); err != nil || list == nil {
+			return Rule{}, InvalidRule{{Code: codeInvalidJSON, Field: "conditions"}}
+		}
+		all = append(all, list...)
+	}
+	joined, err := json.Marshal(all)
+	if err != nil {
+		return Rule{}, InvalidRule{{Code: codeInvalidJSON, Field: "conditions"}}
+	}
+	return ParseSegment(joined)
+}

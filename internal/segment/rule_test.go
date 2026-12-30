@@ -292,3 +292,30 @@ func TestRuleSurvivesStorage(t *testing.T) {
 		}
 	}
 }
+
+func TestParseParts(t *testing.T) {
+	const ankara, cart = `[{"type":"city","in":["Ankara"]}]`, `[{"type":"abandoned_cart","within_days":30}]`
+	joined, err := ParseParts([]byte(ankara), []byte(`[]`), []byte(cart))
+	if want := mustParse(t, `[{"type":"abandoned_cart","within_days":30},{"type":"city","in":["Ankara"]}]`); err != nil || !joined.Equal(want) {
+		t.Errorf("got %+v, error %v", joined, err)
+	}
+	for name, tt := range map[string]struct {
+		parts []string
+		want  string
+	}{
+		"no parts":       {nil, "invalid rule: empty_rule in conditions"},
+		"only empty":     {[]string{`[]`, `[]`}, "invalid rule: empty_rule in conditions"},
+		"complete rule":  {[]string{ankara, `{"scope":"ALL_CUSTOMERS","conditions":[]}`}, "invalid rule: invalid_json in conditions"},
+		"null":           {[]string{ankara, `null`}, "invalid rule: invalid_json in conditions"},
+		"nothing":        {[]string{ankara, ``}, "invalid rule: invalid_json in conditions"},
+		"twice the same": {[]string{ankara, ankara}, "invalid rule: duplicate_condition in conditions[1].type"},
+	} {
+		var parts [][]byte
+		for _, p := range tt.parts {
+			parts = append(parts, []byte(p))
+		}
+		if r, err := ParseParts(parts...); err == nil || err.Error() != tt.want || r.scope != "" {
+			t.Errorf("%s: got %+v, error %v, want %s", name, r, err, tt.want)
+		}
+	}
+}

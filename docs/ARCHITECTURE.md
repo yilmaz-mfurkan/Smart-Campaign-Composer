@@ -160,44 +160,55 @@ sequenceDiagram
 
 ### Stage 1: analysis
 
-Input is the brief (at most 2,000 characters) and any earlier answers. Output is structured JSON:
+Input is the brief (at most 2,000 characters) and any earlier answers. For "Announce our new collection to customers in Ankara and İzmir who bought from us recently. Offer 15% off.", the output is:
 
 ```json
 {
-  "conditions": [
-    { "type": "city", "in": ["İstanbul"] },
-    { "type": "abandoned_cart", "within_days": 30 }
-  ],
+  "conditions": [{ "type": "city", "in": ["Ankara", "İzmir"] }],
   "channels": ["sms", "email"],
   "intent": {
-    "offer": { "type": "percent", "value": 30, "evidence": "%30 indirim" },
+    "offer": { "type": "percent", "value": 15, "evidence": "Offer 15% off" },
     "tone": "friendly",
     "language": "tr",
-    "message_goal": "Remind about items left in the cart"
+    "message_goal": "Announce the new collection"
   },
-  "assumptions": [],
-  "questions": [],
-  "unsupported": []
+  "unsupported": [],
+  "questions": [
+    {
+      "text": "How recent was their purchase?",
+      "quote": "recently",
+      "options": [
+        { "label": "Last 60 days", "detail": "Includes buyers from last month.",
+          "conditions": [{ "type": "purchased", "within_days": 60 }] },
+        { "label": "Last 30 days", "detail": "Only the most recent buyers.",
+          "conditions": [{ "type": "purchased", "within_days": 30 }] }
+      ],
+      "recommendation": null
+    }
+  ]
 }
 ```
 
-Backend checks:
+- `conditions` contains only what is certain.
+- Questions are only about the audience: at most three, with two or three options each. Every option carries its own conditions, so choosing one does not need another LLM call.
+- `offer.type` can also be `unclear`, with possible `values` and the quote. The LLM is then not forced to choose a number for "yüzde elliye varan".
+- `recommendation` is about the first option, and has a reason and a quote. It is `null` if nothing in the brief speaks for one option.
+- Questions, options and reasons are in English, like the UI. Quotes stay as they are in the brief. The language of the messages is independent of both. No code checks the language of a question.
 
-- Every condition has a known type and valid values.
-- `offer.evidence` appears in the brief or in an answer, and proves the value. An invented or contradicting offer is rejected. If the quote cannot be read for certain, the marketer is asked (see [Content rules](#offer)).
-- `channels` defaults to both when the brief does not mention one.
-- An empty condition list is never treated as "everyone" (see [Audience](#5-audience)).
+`llm.ParseAnalysis` checks:
 
-The pipeline stops for input only in these cases:
-
-| Case | Behaviour |
+| Check | If it fails |
 |---|---|
-| Ambiguity that changes the audience or the offer | Ask a question. The recommended option is first and preselected |
-| Unsupported criterion | Say so and offer alternatives |
-| No conditions | Ask whether all customers are intended |
-| Audience of zero | Ask for the rule to be corrected |
+| Known fields only, and none is missing. This also keeps `audience_scope`, consent and IDs out | Corrective call |
+| Every condition is valid, and **every combination of options** gives a valid rule that is not empty | Corrective call |
+| Texts have at most 200 characters and no control characters | Corrective call |
+| `offer.evidence` proves the value (see [Offer](#offer)) | The offer is `unproven`: corrective call, then the marketer is asked. The number of the LLM is not suggested |
+| The quote of a recommendation is in the brief or an answer | The recommendation is dropped, and nothing is preselected |
+| The unclear words of a question are in the brief or an answer | The question is shown without them |
 
-Each option in an audience question carries its own condition, so choosing an option does not need another LLM call. A free-text answer goes back to the LLM, for at most three rounds.
+- `channels` defaults to both when it is empty.
+- **Only words the marketer typed are evidence.** The label of a chosen option was written by the LLM, which could otherwise prove an offer to itself.
+- An intent can hold only a certain percentage or none, so an unclear offer cannot reach the content call.
 
 ### Stage 2: content
 
