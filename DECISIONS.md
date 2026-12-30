@@ -304,6 +304,10 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 **Trade-off:** A few long names can shorten the message for everyone.
 
+**The body of an email has a limit of 3,000 characters.** The provider refuses requests over 64 KB, and a line break needs 16 bytes after HTML and JSON escaping. With this limit, every text that passes the check also fits.
+
+**What changed:** The limit was 5,000 at first, chosen without looking at the provider. An email with many line breaks would have been approved and then refused. Checking the size in bytes would allow longer texts, but "too many bytes" is hard to explain to a marketer.
+
 ### 24. Content is stale when the values differ, not when a version changed
 
 **Decision:** Each text is stored with the rule and the intent it was written for. It is stale while these differ from the current ones.
