@@ -990,22 +990,26 @@ Each side owns its schema. `setup` migrates only the application database, and t
 
 ## 11. API and live updates
 
-`api/openapi.yaml` will be the authoritative contract. This is an overview.
+[`api/openapi.yaml`](../api/openapi.yaml) is the authoritative contract, and the frontend is built from it. It is still a draft: the parts marked with `x-may-change` can change when content generation (`5c`) and live text (`5d`) are built. This is an overview.
 
 | Request | Purpose |
 |---|---|
-| `GET /campaigns` | List campaigns |
+| `GET /config` | Active LLM, demo tools, example briefs |
+| `GET /campaigns` | List campaigns with title, status and the number of unknown messages |
 | `POST /campaigns` | Submit a brief and start analysis |
 | `GET /campaigns/{id}` | Full campaign state, including `version`, `blockers` and `warnings` |
 | `POST /campaigns/{id}/analyze` | Retry a failed analysis |
 | `POST /campaigns/{id}/answers` | Answer questions |
 | `PATCH /campaigns/{id}` | Edit rule, intent, channels or text |
 | `POST /campaigns/{id}/content/{channel}` | Generate or shorten one channel |
+| `POST /campaigns/{id}/content/{channel}/keep` | Keep a stale text for the current rule and intent |
 | `POST /campaigns/{id}/snapshot` | Refresh the audience |
 | `POST /campaigns/{id}/approve` | Approve |
 | `GET /campaigns/{id}/events` | Server-Sent Events |
 
-- `GET`, `PATCH` and the SSE `state` event return the same campaign model.
+- `GET`, every change and the SSE `state` event return the same campaign model.
+- **The title** is the message goal of the campaign, and the start of the brief until there is one. It is calculated and not stored, so it cannot be outdated.
+- **`own_text_allowed`** says whether the current questions still accept an answer in the marketer's own words. In the last round, they do not.
 - LLM work returns `202` immediately. Results arrive over SSE.
 - Edits carry `version`. An outdated version returns `409 version_conflict` with the current campaign. The client keeps the edit, shows the latest version and never sends it again by itself.
 - Text that breaks a content rule is saved and reported as a blocker. A structurally invalid rule is rejected with `422`.
