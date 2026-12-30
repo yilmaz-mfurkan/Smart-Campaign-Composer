@@ -44,16 +44,7 @@ func (e InvalidIntent) Error() string {
 // ParseIntent reads an intent from the LLM, the marketer or the database. The
 // quote is returned separately and is empty if the marketer entered the offer.
 func ParseIntent(data []byte) (intent Intent, quote string, err error) {
-	var in struct {
-		Offer *struct {
-			Type     string `json:"type"`
-			Value    int    `json:"value"`
-			Evidence string `json:"evidence"`
-		} `json:"offer"`
-		Tone        string `json:"tone"`
-		Language    string `json:"language"`
-		MessageGoal string `json:"message_goal"`
-	}
+	var in intentJSON
 	if err := json.Unmarshal(data, &in, json.RejectUnknownMembers(true)); err != nil {
 		return Intent{}, "", InvalidIntent{{Code: "invalid_json", Field: "intent"}}
 	}
@@ -100,11 +91,46 @@ func ParseIntent(data []byte) (intent Intent, quote string, err error) {
 	} else if Length(intent.MessageGoal) > maxGoal {
 		report("too_long", "message_goal", map[string]any{"limit": maxGoal})
 	}
+	// The goal reaches the content call. A "%50'ye varan" in it would come back in
+	// the text, where every percentage must be the offer.
+	if len(percentages(normalize(intent.MessageGoal))) > 0 {
+		report("percentage_not_allowed", "message_goal", nil)
+	}
 
 	if len(problems) > 0 {
 		return Intent{}, "", problems
 	}
 	return intent, quote, nil
+}
+
+type offerJSON struct {
+	Type     string `json:"type"`
+	Value    int    `json:"value,omitzero"`
+	Evidence string `json:"evidence,omitzero"`
+}
+
+type intentJSON struct {
+	Offer       *offerJSON `json:"offer"`
+	Tone        string     `json:"tone"`
+	Language    string     `json:"language"`
+	MessageGoal string     `json:"message_goal"`
+}
+
+// JSON returns the intent as ParseIntent reads it. An intent that was never
+// validated is an error.
+func (i Intent) JSON() ([]byte, error) {
+	offer := offerJSON{Type: "none"}
+	if i.OfferPercent != 0 {
+		offer = offerJSON{Type: "percent", Value: i.OfferPercent}
+	}
+	data, err := json.Marshal(intentJSON{&offer, i.Tone, i.Language, i.MessageGoal})
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := ParseIntent(data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // singleSpaces removes differences nobody can see, so that they do not make a

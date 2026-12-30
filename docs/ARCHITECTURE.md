@@ -363,7 +363,7 @@ One function replaces the variables for length checks, previews and messages. It
 | `offer` | `{"type": "none"}`, or `percent` with a whole `value` from 1 to 100. Must be present |
 | `tone` | `friendly`, `formal`, `playful`, `urgent` |
 | `language` | `tr`, `en` |
-| `message_goal` | 1 to 200 characters |
+| `message_goal` | 1 to 200 characters, without percentages. It reaches the content call, so "%50'ye varan" in it would come back in the text |
 
 Other offers, such as "100 TL indirim" or free shipping, are described in `message_goal`. No code checks them.
 

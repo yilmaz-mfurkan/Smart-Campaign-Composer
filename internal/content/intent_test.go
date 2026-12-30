@@ -42,24 +42,26 @@ func TestParseIntent(t *testing.T) {
 	}
 
 	for name, tt := range map[string]struct{ data, want string }{
-		"nothing":               {``, "invalid_json in intent"},
-		"null":                  {`null`, "missing_value in intent.offer, unknown_value in intent.tone, unknown_value in intent.language, missing_value in intent.message_goal"},
-		"unknown field":         {replace(`"tone"`, `"ignore_consent":true,"tone"`), "invalid_json in intent"},
-		"unknown field, offer":  {replace(`"value"`, `"x":1,"value"`), "invalid_json in intent"},
-		"no offer field":        {replace(`"offer":`+offer+`,`, ``), "missing_value in intent.offer"},
-		"unknown offer":         {replace(`"percent"`, `"amount"`), "unknown_value in intent.offer.type"},
-		"offer without a value": {replace(`"value":30,`, ``), "out_of_range in intent.offer.value"},
-		"zero percent":          {replace(`30,`, `0,`), "out_of_range in intent.offer.value"},
-		"more than everything":  {replace(`30,`, `101,`), "out_of_range in intent.offer.value"},
-		"half a percent":        {replace(`30,`, `12.5,`), "invalid_json in intent"},
-		"no offer with a value": {replace(`"percent"`, `"none"`), "not_allowed in intent.offer"},
-		"unknown tone":          {replace(`friendly`, `rude`), "unknown_value in intent.tone"},
-		"unknown language":      {replace(`"tr"`, `"xx"`), "unknown_value in intent.language"},
-		"blank goal":            {replace("Sepette kalan ürünleri hatırlat", " "), "missing_value in intent.message_goal"},
-		"goal too long":         {replace("Sepette kalan ürünleri hatırlat", longest+"x"), "too_long in intent.message_goal"},
-		"null in the goal":      {replace("Sepette kalan", `Sepette\u0000kalan`), "control_character in intent.message_goal"},
-		"null in the quote":     {replace("%30 indirim", `%30\u0000`), "control_character in intent.offer.evidence"},
-		"quote too long":        {replace("%30 indirim", longest+"x"), "too_long in intent.offer.evidence"},
+		"nothing":                 {``, "invalid_json in intent"},
+		"null":                    {`null`, "missing_value in intent.offer, unknown_value in intent.tone, unknown_value in intent.language, missing_value in intent.message_goal"},
+		"unknown field":           {replace(`"tone"`, `"ignore_consent":true,"tone"`), "invalid_json in intent"},
+		"unknown field, offer":    {replace(`"value"`, `"x":1,"value"`), "invalid_json in intent"},
+		"no offer field":          {replace(`"offer":`+offer+`,`, ``), "missing_value in intent.offer"},
+		"unknown offer":           {replace(`"percent"`, `"amount"`), "unknown_value in intent.offer.type"},
+		"offer without a value":   {replace(`"value":30,`, ``), "out_of_range in intent.offer.value"},
+		"zero percent":            {replace(`30,`, `0,`), "out_of_range in intent.offer.value"},
+		"more than everything":    {replace(`30,`, `101,`), "out_of_range in intent.offer.value"},
+		"half a percent":          {replace(`30,`, `12.5,`), "invalid_json in intent"},
+		"no offer with a value":   {replace(`"percent"`, `"none"`), "not_allowed in intent.offer"},
+		"unknown tone":            {replace(`friendly`, `rude`), "unknown_value in intent.tone"},
+		"unknown language":        {replace(`"tr"`, `"xx"`), "unknown_value in intent.language"},
+		"blank goal":              {replace("Sepette kalan ürünleri hatırlat", " "), "missing_value in intent.message_goal"},
+		"goal too long":           {replace("Sepette kalan ürünleri hatırlat", longest+"x"), "too_long in intent.message_goal"},
+		"flat offer in the goal":  {replace("Sepette kalan", "%30 indirimi"), "percentage_not_allowed in intent.message_goal"},
+		"upper limit in the goal": {replace("Sepette kalan", "yüzde elliye varan indirimi"), "percentage_not_allowed in intent.message_goal"},
+		"null in the goal":        {replace("Sepette kalan", `Sepette\u0000kalan`), "control_character in intent.message_goal"},
+		"null in the quote":       {replace("%30 indirim", `%30\u0000`), "control_character in intent.offer.evidence"},
+		"quote too long":          {replace("%30 indirim", longest+"x"), "too_long in intent.offer.evidence"},
 	} {
 		intent, _, err := ParseIntent([]byte(tt.data))
 		var invalid InvalidIntent
@@ -69,5 +71,38 @@ func TestParseIntent(t *testing.T) {
 		if intent != (Intent{}) {
 			t.Errorf("%s: got intent %+v with the error", name, intent)
 		}
+	}
+}
+
+// The goal reaches the content call. "%50'ye varan" in it would come back in the
+// text, although the marketer chose no offer.
+func TestGoalWithoutPercentage(t *testing.T) {
+	for _, goal := range []string{"Bu yüzden sepeti hatırlat", "100 TL indirimi duyur", "Kargo ücretsiz"} {
+		data := strings.Replace(validIntent, "Sepette kalan ürünleri hatırlat", goal, 1)
+		if _, _, err := ParseIntent([]byte(data)); err != nil {
+			t.Errorf("%q: %v", goal, err)
+		}
+	}
+}
+
+func TestIntentSurvivesStorage(t *testing.T) {
+	for _, want := range []Intent{
+		{OfferPercent: 30, Tone: "friendly", Language: "tr", MessageGoal: `Sepeti "hatırlat" <b>`},
+		{OfferPercent: 0, Tone: "urgent", Language: "en", MessageGoal: "Remind"},
+	} {
+		data, err := want.JSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "evidence") {
+			t.Errorf("%s: the quote does not belong to the intent", data)
+		}
+		if got, quote, err := ParseIntent(data); err != nil || got != want || quote != "" {
+			t.Errorf("%s: got %+v with quote %q, error %v", data, got, quote, err)
+		}
+	}
+	// An intent that was never validated must not be stored.
+	if data, err := (Intent{}).JSON(); err == nil {
+		t.Errorf("empty intent: got %s without an error", data)
 	}
 }
