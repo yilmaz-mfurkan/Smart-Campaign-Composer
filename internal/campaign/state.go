@@ -48,6 +48,33 @@ type Campaign struct {
 	SnapshotID  int64
 }
 
+// Notes are what the marketer should know about the rule on the screen.
+type Notes struct {
+	Assumptions []segment.Assumption // values in the rule that nobody wrote
+	Ignored     []string             // criteria of the brief that are not in the rule
+	Evidence    *Evidence            // where the offer is written, nil if a person decided about it
+}
+
+// Notes compares the current values with the result of the questions, which later
+// edits never change. An assumption disappears when the marketer changes its value,
+// and is there again after an undo. The same is true for the evidence of the offer.
+func (c Campaign) Notes() Notes {
+	n := Notes{Ignored: c.Dialog.Decisions.Unsupported}
+	if c.Dialog.Result == nil {
+		return n
+	}
+	values := c.Rule.Assumptions() // without a text, this is every value of the rule
+	for _, a := range c.Dialog.Result.Assumptions {
+		if slices.ContainsFunc(values, a.Equal) {
+			n.Assumptions = append(n.Assumptions, a)
+		}
+	}
+	if c.Dialog.Result.OfferPercent == c.Intent.OfferPercent {
+		n.Evidence = c.Dialog.Result.Evidence
+	}
+	return n
+}
+
 // Load reads a campaign without locking it.
 func Load(ctx context.Context, db queryer, id string) (Campaign, error) {
 	return read(ctx, db, id, "")
@@ -158,6 +185,7 @@ func (c *locked) save(ctx context.Context) error {
 func (c *locked) enterReview(ctx context.Context, r *Resolution) error {
 	c.Status = InReview
 	c.Intent, c.Channels = r.Intent, r.Channels
+	c.Dialog.Result = &Result{OfferPercent: r.Intent.OfferPercent, Evidence: r.Evidence, Assumptions: r.Assumptions}
 	return c.setRule(ctx, r.Rule)
 }
 

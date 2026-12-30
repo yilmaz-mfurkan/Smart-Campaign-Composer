@@ -535,6 +535,9 @@ func TestLateAnalysisIsDiscarded(t *testing.T) {
 			}
 			s.waitForCalls(2)
 		}, Analyzing},
+		{"the marketer entered everything", nil, func(s *serviceTest) {
+			s.mustEdit(1, Edit{Rule: []byte(segmentOf(inAnkaraRule)), Intent: []byte(manualIntent)})
+		}, InReview},
 	} {
 		// An outdated result must not lead to a corrective call or end the newer analysis.
 		for kind, late := range map[string]step{"valid": says(bursa), "invalid": says(`{}`), "error": fails(errors.New("outage"))} {

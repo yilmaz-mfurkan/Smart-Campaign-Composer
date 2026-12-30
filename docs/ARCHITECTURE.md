@@ -286,6 +286,8 @@ The answers to one round:
 
 **Assumptions** are listed for the certain conditions (`assumptions` next to `conditions`), for each option and for the result (see [Assumptions](#assumptions)). For "Sepetinde ürün bırakan müşterilere hatırlatalım", the marketer therefore sees the assumed 30 days before confirming. The label of a chosen option counts as read, so "At least 1,000 TL" is no assumption after a click on it. A rule written by the marketer has none.
 
+**The review keeps showing where the values came from.** The dialog stores the result of the questions: the assumptions, the ignored criteria and the evidence of the offer. Later edits never change it. `Campaign.Notes` compares it with the current values, so the assumed 30 days disappear when the marketer enters 60, and are there again after an undo. The same is true for the evidence when the offer changes. Ignored criteria are always shown.
+
 ### Stage 2: content
 
 One call per selected channel. The input is only the validated conditions of the rule, the validated `intent` without its evidence, and the longest value length for each personalization variable. The raw brief and customer data are never sent. The output is `body` for SMS, and `subject` and `body` for email.
@@ -439,7 +441,7 @@ A snapshot stores the exact customers matching the rule, their personalization v
 
 The number of all customers, the counts and the members come from **one SQL statement**, so they describe the same state of the database even while customers change. If a matched customer is deleted at that moment, the snapshot fails as a whole and can be repeated.
 
-- Changing the rule creates a new snapshot.
+- Changing the rule creates a new snapshot. An edit that leads to the same rule does not.
 - **An older calculation cannot replace a newer one.** One transaction locks the campaign, checks status, version and analysis ID, reads the rule and its version from the locked row, and only then takes the reference time, in a separate statement. SQL `now()` would be the start of the transaction, which is before it waited for the lock. A later snapshot therefore always has the newer rule and the later time. Only a campaign that was locked (type `locked`) can create a snapshot.
 - A snapshot is valid for 15 minutes **before** approval, counted from its reference time. After exactly 15 minutes it must be refreshed, the difference is shown (for example `+12 / -8` matched customers), and the marketer approves again.
 - After approval the list is fixed. Consent and destination checks can only make it smaller.
@@ -873,7 +875,7 @@ erDiagram
         int rule_version
         jsonb intent
         text_array channels
-        jsonb dialog "questions, counts, answers"
+        jsonb dialog "questions, counts, answers, result"
         uuid current_analysis_id
         bigint current_snapshot_id
         jsonb approved_payload
@@ -1158,10 +1160,12 @@ Scenarios about approval, content and the LLM are added together with those part
 | Invalid JSON or invented offer | Rejected, and approval stays blocked |
 | Customers sign up while the combinations are counted | All numbers describe the same moment |
 | Two options that are valid alone but not together | The analysis is rejected before the marketer sees it |
-| An analysis ends after its time limit, also while a newer one is running or has ended | Discarded. Only its tokens are recorded |
+| An analysis ends after its time limit, while a newer one is running or has ended, or after a manual entry | Discarded. Only its tokens are recorded |
 | Invalid output twice | `analysis_failed` after two calls. There is no third one |
 | The offer is not proven, and the corrective call fails | The marketer is asked about the offer |
 | Same answers sent twice at the same time | One analysis. The second request gets a version conflict |
+| A recount waits while the rule changes | It counts the new rule, at a time after the change |
+| A value is changed and restored during the review | Assumptions and evidence are shown again |
 | API stopped or restarted during an analysis | `analysis_failed` with `interrupted`, and no call |
 | Answers to an earlier round, or to an analysis that was repeated | Rejected, and nothing changes |
 | Empty rule or rule without a scope from the editor | Rejected. It never becomes "every customer" |
@@ -1219,7 +1223,7 @@ The follow-ups include an answer about the audience, one about the offer, one th
 ```text
 cmd/                api, worker, setup, provider, eval
 internal/
-  campaign/         states, versions, analysis, questions and answers, snapshots, stale content, blockers and warnings. Planned: generating content, approval
+  campaign/         states, versions, analysis, questions and answers, edits, snapshots, stale content, blockers and warnings. Planned: generating content, approval
   segment/          rule validation and SQL building
   content/          intent, variables, lengths, offer checks, previews
   llm/              shared interface, reading LLM output, mock, example briefs. Planned: Claude client

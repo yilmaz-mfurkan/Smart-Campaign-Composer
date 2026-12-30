@@ -22,6 +22,15 @@ type Dialog struct {
 	Current   *Clarification `json:"current,omitzero"` // waits for an answer
 	History   []Round        `json:"history,omitzero"` // only ever grows
 	Decisions Decisions      `json:"decisions,omitzero"`
+	Result    *Result        `json:"result,omitzero"`
+}
+
+// Result is what the review needs to know about where the values came from. Later edits do not touch it, so the review
+// can still say which values nobody wrote, also after an undo.
+type Result struct {
+	OfferPercent int                  `json:"offer_percent"`
+	Evidence     *Evidence            `json:"evidence"` // null: the offer was a decision, or there is none
+	Assumptions  []segment.Assumption `json:"assumptions"`
 }
 
 // Round is one set of questions with its answers, exactly as they were.
