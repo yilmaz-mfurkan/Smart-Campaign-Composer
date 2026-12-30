@@ -97,7 +97,8 @@ func CheckText(channel string, m Message) (problems []Problem) {
 			problems = append(problems, Problem{Code: "unknown_variable", Field: f.Name, Meta: map[string]any{"values": found}})
 		}
 	}
-	if channel == Email && strings.ContainsAny(m.Subject, "\r\n") {
+	// U+2028 and U+2029 are the line and paragraph separators of Unicode.
+	if channel == Email && strings.ContainsAny(m.Subject, "\r\n\u2028\u2029") {
 		problems = append(problems, Problem{Code: "subject_not_one_line", Field: "email.subject"})
 	}
 	return problems

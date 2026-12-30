@@ -341,7 +341,7 @@ The number of all customers, the counts and the members come from **one SQL stat
 | At most 80 characters after personalization, for every recipient | Email subject |
 | At most 3,000 characters after personalization, for every recipient. A request to the provider then always stays below its 64 KB, also with the longest escaping | Email body |
 | Not empty after personalization, for every recipient. `{{last_name}}` alone is empty for a customer without one | All text |
-| One line | Email subject |
+| One line. The Unicode line and paragraph separators count as line breaks | Email subject |
 | No control characters except line breaks and tabs. Postgres cannot store a null character | All text, `message_goal` and `evidence` |
 | Only `{{first_name}}`, `{{last_name}}` and `{{city}}`. Any other `{` or `}` is an error | All text |
 | Percentages match the confirmed offer | LLM output: one corrective call. Manual edits: warning only |

@@ -118,6 +118,9 @@ func TestCheckText(t *testing.T) {
 		{"control character in the subject", Email, Message{Subject: "a\x1b", Body: "a"}, []string{"control_character email.subject"}},
 		{"line breaks and tabs", Email, Message{Subject: "a", Body: "a\r\n\tb"}, nil},
 		{"subject with two lines", Email, Message{Subject: "a\nb", Body: "a"}, []string{"subject_not_one_line email.subject"}},
+		{"line separator in the subject", Email, Message{Subject: "a\u2028b", Body: "a"}, []string{"subject_not_one_line email.subject"}},
+		{"paragraph separator in the subject", Email, Message{Subject: "a\u2029b", Body: "a"}, []string{"subject_not_one_line email.subject"}},
+		{"line separator in the body", Email, Message{Subject: "a", Body: "a\u2028b"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
