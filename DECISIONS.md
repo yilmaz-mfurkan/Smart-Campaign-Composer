@@ -217,11 +217,27 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 
 **Decision:** The offer is a structured field with a quote from the brief as evidence. The content check compares against this field.
 
-**What changed:** The first idea was to check that the percentage appears in the brief. "30% instead of 20%" contains both, so a wrong choice would have passed.
+**What changed:** The first idea was to check that the percentage appears in the brief. "30% instead of 20%" contains both, so a wrong choice would have passed. The second was to check only that the quote appears in the brief. Then a value of 50 with the quote "%30 indirim" passed, so the value must now match its quote.
+
+**Three answers, not two:**
+
+| The quote | Result |
+|---|---|
+| Contains one percentage, equal to the value | Accepted |
+| Is not in the brief, or contains only other percentages | The LLM is wrong. One corrective call |
+| Cannot be read for certain: no digits ("yüzde otuz"), several numbers, a range ("%20-30") or an upper limit ("%50'ye varan") | The marketer is asked |
+
+The words around the quote count as well. Otherwise the LLM could quote only "%50" from "%50'ye varan", and customers would be promised a flat 50%.
+
+**The quote is only for checking.** It is raw text from the brief, so it never reaches the content call.
+
+**Wrong percentage in generated text:** One corrective call and no automatic replacement, because replacing a number can produce a sentence that is wrong in another way. If the second text is wrong as well, it is not stored. If it only leaves out the offer, it is stored with a warning, because it promises nothing false.
+
+**Only percentages:** An amount cannot be checked in the same way. In "500 TL üzeri alışverişlerde %20", the 500 is a condition and not the offer. Such offers are described in the message goal, and only the marketer checks them.
 
 **Why:** Code catches an offer that was invented, and the marketer catches the wrong one of two real numbers. Neither is enough alone.
 
-**Trade-off:** Manual edits with a different percentage only produce a warning, because text such as "100% cotton" is legitimate.
+**Trade-off:** Manual edits with a different percentage only produce a warning, because text such as "100% cotton" is legitimate. In generated text this causes an unnecessary corrective call. An exception for 100 would let an invented "%100 indirim" pass.
 
 ### 12. Limit what the LLM can do instead of filtering prompts
 
@@ -287,6 +303,25 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 **Why:** Everyone receives the message that was approved. To make this rare, the LLM is told the longest length of each variable, which needs no customer data.
 
 **Trade-off:** A few long names can shorten the message for everyone.
+
+### 24. Content is stale when the values differ, not when a version changed
+
+**Decision:** Each text is stored with the rule and the intent it was written for. It is stale while these differ from the current ones.
+
+**What changed:** We planned to compare version numbers. Changing a rule and changing it back gives a new version, so a text that fits perfectly would have been stale. The version columns for this were removed. The version of the campaign still protects against concurrent edits, and the version of the rule still connects a snapshot to its rule.
+
+**When the values are saved:** At the end of the generation, together with the text, but with the values from its start.
+
+| Alternative | Why not |
+|---|---|
+| The current values at the end | If the rule changed in the meantime, text for the old rule would look current |
+| In the content row at the start | If the generation fails, the earlier text is kept and would look current |
+
+**Stale text stays stale after a manual edit,** until the marketer chooses to keep it. Code cannot judge whether the edit fits the new rule.
+
+**The rule is part of the content call.** Without it, regenerating after a change of the rule would send the same input as before. It contains no customer data.
+
+**Trade-off:** If the message goal still describes the old audience, a regenerated text can be wrong and still count as current. The goal should therefore be visible next to the button.
 
 ## Platform
 
