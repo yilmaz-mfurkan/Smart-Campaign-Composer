@@ -524,6 +524,8 @@ Workers do not sleep while holding a message. The next attempt time is stored in
 
 Every worker runs these checks once per second. All of them use conditional updates, so it is safe for several workers to run them at the same time.
 
+One blocked row must not stop the recovery of everything else. The checks skip locked rows and look at them again in the next round, and each check has a limit of 5 seconds.
+
 | Check | Action |
 |---|---|
 | Expired leases | Record `lease_expired`, then return to `pending` or finish |
@@ -840,6 +842,7 @@ flowchart LR
 | Provider HTTP timeout | 5 s |
 | Time for running requests at shutdown | 6 s, plus 2 s to store results |
 | Lease | 15 s |
+| One periodic check | At most 5 s |
 | Pause after a failed connection | 5 s |
 | Circuit breaker | Opens after 10 failures in a row, for 30 s |
 | Retry budget | 10 failures |
@@ -885,6 +888,7 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | Every response lost until the budget is used | One accepted message, and the message ends as `unknown` |
 | Worker killed after acceptance, before storing the result | 2 requests, 1 acceptance. Attempts are `lease_expired`, then `accepted` |
 | Worker frozen past its lease, then resumed | No burst and no overwritten result |
+| One message or campaign is locked | The periodic checks recover everything else |
 | 429 in both `Retry-After` formats | The channel waits, the other channel continues |
 | Several 429 responses at the same time with different `Retry-After` values | The channel resumes after the latest one. Waits are not added together, and no retry budget is used |
 | Many workers ask for a permit when the circuit breaker's pause ends | Exactly one test request |
@@ -969,8 +973,9 @@ Dependency rules: `delivery` never imports `llm`, and `provider` imports no othe
 - **The rate limit is not an absolute guarantee at the provider.** A worker can freeze after its last check, opening a new connection takes time after the check, and the network can bunch requests together. The provider's 429 response is the backstop.
 - **A long provider outage still costs messages.** Messages already tried end at their 30-minute deadline. The circuit breaker keeps that to a few, because it sends only test requests during the outage.
 - **After the provider recovers, sending can take up to about 30 seconds to resume.**
-- **A database row that stays locked for more than 2 seconds loses a result.** The transactions of the application are much shorter, so this needs something else, such as a manual query or a frozen database. A message is still never accepted twice, because its key does not change.
+- **A database row that stays locked for more than 2 seconds loses a result.** The transactions of the application are much shorter, so this needs a worker that is frozen in the middle of one, a manual query or a frozen database. A message is still never accepted twice, because its key does not change.
   - *The message is locked:* its result is not stored. The lease expires, the attempt counts as ambiguous and uses one of the 10 failures, and the message is retried. This happens even if the answer was a `429`. If no later attempt gets a clear answer, the message ends as `unknown`, although it may have been accepted.
+  - *The lock does not end:* that message waits until it does, and its campaign is not completed. The lock of a worker ends with its process. Other messages and campaigns are not affected.
   - *The channel is locked:* the limiter does not learn the result. The pause of a `429` is lost until the next `429`, and a failure does not count for the circuit breaker. After a test request, or if its permit could not be given back, the channel stays blocked for up to 10 seconds.
 - **Consent has a gap of milliseconds** between the check and the request.
 - **A customer who purchases after the snapshot may still get the message.** Only consent and destination are checked again.

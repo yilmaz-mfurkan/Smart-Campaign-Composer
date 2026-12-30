@@ -2,7 +2,9 @@ package delivery
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/testdb"
 )
@@ -53,22 +55,32 @@ func TestExpiredLeasesUseTheBudget(t *testing.T) {
 	w.wantMessage(id, "unknown", "retries_exhausted")
 }
 
-// Several workers find the same expired lease.
+// Several workers find the same expired lease before one of them has stored that.
 func TestParallelLeaseChecksCountOnce(t *testing.T) {
 	w := newTestWorker(t)
 	id := w.add(1, "sms")
 	w.prepare()
 	w.exec(`UPDATE messages SET lease_until = now()`)
-	changed := make([]int, 5)
-	testdb.Overlap(t, w.db, `SELECT 1 FROM messages FOR UPDATE`, len(changed), func(i int) {
+	found := make([]claim, 5)
+	for i := range found {
+		expired, err := w.worker.expiredLeases(context.Background())
+		if err != nil || len(expired) != 1 {
+			t.Fatalf("got %d expired leases, error %v, want 1", len(expired), err)
+		}
+		found[i] = expired[0]
+	}
+	stored := make([]bool, len(found))
+	testdb.Overlap(t, w.db, `SELECT 1 FROM messages FOR UPDATE`, len(found), func(i int) {
 		var err error
-		if changed[i], err = w.worker.expireLeases(context.Background()); err != nil {
+		if stored[i], err = w.save(context.Background(), found[i], Result{Outcome: LeaseExpired}); err != nil {
 			t.Error(err)
 		}
 	})
 	sum := 0
-	for _, n := range changed {
-		sum += n
+	for _, s := range stored {
+		if s {
+			sum++
+		}
 	}
 	var failures int
 	w.scan(`SELECT failure_count FROM messages WHERE id = $1`, []any{id}, &failures)
@@ -122,4 +134,107 @@ func TestCompleteCampaigns(t *testing.T) {
 		t.Errorf("a campaign that was never approved is now %q", status)
 	}
 	w.mustChange(0, w.worker.completeCampaigns) // and only once
+}
+
+// overdue adds one item for each check, all of them ready to be changed.
+type overdue struct{ lease, deadline, campaign string }
+
+func (w *testWorker) addOverdue(customer int) overdue {
+	w.t.Helper()
+	o := overdue{lease: w.add(customer, "sms"), deadline: w.add(customer, "email")}
+	w.exec(`UPDATE messages SET status = 'sending', claim_no = 1, lease_until = now() - interval '1 second',
+		retry_deadline = now() + interval '30 minutes' WHERE id = $1`, o.lease)
+	w.exec(`INSERT INTO message_attempts (message_id, claim_no) VALUES ($1, 1)`, o.lease)
+	w.exec(`UPDATE messages SET failure_count = 1, retry_deadline = now() WHERE id = $1`, o.deadline)
+	w.scan(`INSERT INTO campaigns (brief, status) VALUES ('finished', 'sending') RETURNING id`, nil, &o.campaign)
+	return o
+}
+
+// done lists what the checks have changed.
+func (w *testWorker) done(o overdue) (lease, deadline, campaign bool) {
+	w.t.Helper()
+	w.scan(`SELECT (SELECT status <> 'sending' FROM messages WHERE id = $1),
+	               (SELECT status = 'failed' FROM messages WHERE id = $2),
+	               (SELECT status = 'completed' FROM campaigns WHERE id = $3)`,
+		[]any{o.lease, o.deadline, o.campaign}, &lease, &deadline, &campaign)
+	return lease, deadline, campaign
+}
+
+func (w *testWorker) waitUntilDone(o overdue, what string) {
+	w.t.Helper()
+	testdb.WaitFor(w.t, what, func() bool {
+		lease, deadline, campaign := w.done(o)
+		return lease && deadline && campaign
+	})
+}
+
+func (w *testWorker) startChecks() {
+	w.worker.checkInterval = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.worker.runChecks(ctx)
+	}()
+	w.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
+// A worker that is frozen in the middle of a transaction keeps its locks. That must
+// not stop the recovery of everything else.
+func TestLockedRowDoesNotStopTheChecks(t *testing.T) {
+	tests := []struct {
+		name string
+		lock func(overdue) string
+	}{
+		{"message with an expired lease", func(o overdue) string {
+			return fmt.Sprintf(`SELECT 1 FROM messages WHERE id = '%s' FOR UPDATE`, o.lease)
+		}},
+		{"message past its deadline", func(o overdue) string {
+			return fmt.Sprintf(`SELECT 1 FROM messages WHERE id = '%s' FOR UPDATE`, o.deadline)
+		}},
+		{"finished campaign", func(o overdue) string {
+			return fmt.Sprintf(`SELECT 1 FROM campaigns WHERE id = '%s' FOR UPDATE`, o.campaign)
+		}},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := newTestWorker(t)
+			locked := w.addOverdue(1)
+			w.exec(`UPDATE messages SET lease_until = now() - interval '1 minute' WHERE id = $1`, locked.lease) // the first in line
+			free := w.addOverdue(2)
+			unlock := w.lock(tt.lock(locked))
+			w.startChecks()
+
+			w.waitUntilDone(free, "everything that is not locked")
+			var got [3]bool
+			got[0], got[1], got[2] = w.done(locked)
+			if got[i] {
+				t.Error("the locked row was changed")
+			}
+			unlock()
+			w.waitUntilDone(locked, "the row that was locked")
+		})
+	}
+}
+
+// Skipping locked rows does not help against every lock.
+func TestBlockedCheckDoesNotStopTheOthers(t *testing.T) {
+	w := newTestWorker(t)
+	w.worker.checkTimeout = 100 * time.Millisecond
+	o := w.addOverdue(1)
+	unlock := w.lock(`LOCK TABLE message_attempts IN ACCESS EXCLUSIVE MODE`) // needed to expire a lease
+	w.startChecks()
+	testdb.WaitFor(t, "the other checks", func() bool {
+		_, deadline, campaign := w.done(o)
+		return deadline && campaign
+	})
+	if lease, _, _ := w.done(o); lease {
+		t.Error("the lease expired without its attempt")
+	}
+	unlock()
+	w.waitUntilDone(o, "the check that was blocked")
 }

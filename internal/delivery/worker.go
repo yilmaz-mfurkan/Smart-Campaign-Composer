@@ -19,6 +19,7 @@ type Worker struct {
 
 	senders       int           // requests at the same time, per channel
 	checkInterval time.Duration // between the periodic checks
+	checkTimeout  time.Duration // for one periodic check
 	finishTimeout time.Duration // for running work at shutdown
 }
 
@@ -29,6 +30,7 @@ func NewWorker(db *pgxpool.Pool, providerURL string) *Worker {
 		provider:      newProviderClient(providerURL),
 		senders:       20,
 		checkInterval: time.Second,
+		checkTimeout:  5 * time.Second,
 		finishTimeout: 6 * time.Second,
 	}
 }
@@ -152,7 +154,10 @@ func (w *Worker) runChecks(ctx context.Context) {
 	}
 	for ctx.Err() == nil {
 		for _, check := range checks {
-			changed, err := check.run(ctx)
+			// If a check is blocked after all, the next one still gets its turn.
+			checkCtx, cancel := context.WithTimeout(ctx, w.checkTimeout)
+			changed, err := check.run(checkCtx)
+			cancel()
 			if err != nil && ctx.Err() == nil {
 				slog.Error("periodic check failed", "check", check.name, "error", err)
 			}
