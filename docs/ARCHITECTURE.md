@@ -382,7 +382,7 @@ The words for limits are a list, and a list cannot be complete. A wording that i
 
 The percentages are read from the brief at the position of the quote. "%50" quoted from "%50'ye varan" is therefore unclear as well.
 
-In a text, every percentage must be clear and equal to the offer. After the one corrective call, generated text that is still wrong is not stored. Text that only leaves out the offer is stored with a warning.
+In a text, every percentage must be clear and equal to the offer. Without an offer, every percentage is wrong, "%0 faiz" as well. Promises without a percentage, such as "faizsiz", are not found and stay with the human review. After the one corrective call, generated text that is still wrong is not stored. Text that only leaves out the offer is stored with a warning.
 
 ### Stale content
 

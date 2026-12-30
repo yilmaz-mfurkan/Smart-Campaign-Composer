@@ -227,6 +227,9 @@ func TestCheckOffer(t *testing.T) {
 		{"cotton", 30, "%100 pamuk tişörtlerde %30 indirim", []string{"offer_mismatch sms.body"}},
 		{"no offer", 0, "Alışverişini tamamla!", nil},
 		{"invented", 0, "%10 indirim", []string{"offer_mismatch sms.body"}},
+		{"zero percent is a promise too", 0, "%0 faiz", []string{"offer_mismatch sms.body"}},
+		{"zero percent in words and digits", 0, "yüzde 0 faiz", []string{"offer_mismatch sms.body"}},
+		{"zero percent in English", 0, "0% interest", []string{"offer_mismatch sms.body"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

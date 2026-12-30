@@ -236,7 +236,8 @@ func CheckOffer(channel string, m Message, percent int) (problems []Problem) {
 	for _, f := range Fields(channel, m) {
 		wrong := false
 		for _, p := range percentages(normalize(f.Text)) {
-			if p.clear && p.value == percent {
+			// Without an offer, "%0 faiz" is a promise nobody made.
+			if percent > 0 && p.clear && p.value == percent {
 				mentioned = true
 			} else {
 				wrong = true
