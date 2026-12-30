@@ -856,7 +856,7 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 
 ## 14. Testing strategy
 
-`make test` needs only Docker. It uses its own Compose project, a temporary database and a network without internet access, always uses the mock LLM, and cleans up after itself. Building the test image for the first time downloads images and Go modules. Before the Go tests, it checks the Docker build context and where the Claude key can come from.
+`make test` needs only Docker. It uses its own Compose project, a temporary database and a network without internet access, always uses the mock LLM, and cleans up after itself. Building the test image for the first time downloads images and Go modules. Before the Go tests, it checks the Docker build context, where the Claude key can come from and which database each service uses.
 
 | Layer | Covers |
 |---|---|

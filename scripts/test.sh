@@ -20,6 +20,7 @@ trap 'exit 130' INT TERM
 
 ./scripts/check-build-context.sh
 ./scripts/check-api-key.sh
+./scripts/check-databases.sh
 
 compose build --quiet tests
 compose run --rm tests sh -c '
