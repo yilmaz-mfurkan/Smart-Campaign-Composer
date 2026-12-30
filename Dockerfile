@@ -13,7 +13,7 @@ ENV GOPROXY=off
 # Compile the standard library and the dependencies once, so that a code change
 # does not repeat it.
 RUN go build -race std github.com/jackc/pgx/v5/pgxpool github.com/jackc/pgx/v5/stdlib \
-    github.com/pressly/goose/v3
+    github.com/pressly/goose/v3 github.com/anthropics/anthropic-sdk-go/v2
 COPY . .
 
 FROM deps AS build

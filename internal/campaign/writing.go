@@ -363,7 +363,8 @@ func (s *Service) callWriter(ctx context.Context, log *slog.Logger, w writing, i
 	})
 	took := time.Since(start)
 	if err != nil {
-		failed = &Failure{Code: ended(ctx, failedLLM), broken: firstText > 0}
+		failed = callFailure(ctx, log, w.generationID, err)
+		failed.broken = failed.Code == failedLLM && firstText > 0
 	} else if m, err := llm.ParseText(w.channel, reply.JSON); err != nil {
 		failed = &Failure{Code: failedOutput}
 		var invalid llm.InvalidOutput

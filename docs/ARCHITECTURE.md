@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** The whole way of a campaign works with the mock LLM and through the API, from the brief to the last message. Not built yet: the Claude client, the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). The frontend is built separately and is not merged. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** The whole way of a campaign works with the mock LLM and through the API, from the brief to the last message. The Claude client is built and tested against a local server, but `api` does not use it yet. Not built yet: the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). The frontend is built separately and is not merged. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -344,6 +344,7 @@ These measures reduce the risk further, but are not guarantees:
 | Test | Runs in | Shows |
 |---|---|---|
 | A scripted LLM returns hostile output for each guarantee, such as SQL in a city name, an `ignore_consent` field, `audience_scope`, an empty rule, or HTML in a message | `make test` | The guarantees hold even when the LLM obeys the attacker |
+| The same with the real client for Claude and a local server that answers like the API | `make test` | The client adds no way around the checks |
 | Requests to the LLM are captured and searched for seeded names, phones and emails | `make test` | G5 |
 | Injection briefs, including one through `message_goal`, are run against Claude | [Not done](#17-not-done) | How often the model itself resists. This would be a measurement, not a guarantee |
 
@@ -353,13 +354,14 @@ These measures reduce the risk further, but are not guarantees:
 |---|---|
 | Timeout, 429, overload | SDK retries (at most 2), then a visible error with a retry button |
 | Invalid output or `schema_enforcement_failed` | One extra call in total, with the reason. It uses a new `generation_id` |
-| Refusal | No automatic retry. The reason is shown |
-| Stream interrupted | Content becomes `incomplete` |
+| Refusal | No automatic retry. The code is `refused`, because the same input would probably be refused again |
+| Stream interrupted or cut off (`max_tokens`) | Nothing of it is used, also if it looks complete. Content becomes `incomplete`. No automatic retry, because the SDK does not repeat a call whose answer has started |
+| Any other error, such as a wrong key | `llm_error`. The log has the reason, the HTTP status and the request ID |
 
 For the analysis, these rules apply in addition:
 
 - **An offer that is not proven** also leads to the corrective call. If that call fails for any reason, the first analysis is used and the marketer is asked about the offer.
-- **The reason of a failure** is one of our own codes: `llm_error`, `invalid_output`, `timeout`, `interrupted` or `internal_error`. The text of the error is neither stored nor logged, because it could contain a part of the brief.
+- **The reason of a failure** is one of our own codes: `llm_error`, `refused`, `invalid_output`, `timeout`, `interrupted` or `internal_error`. The text of the error is neither stored nor logged, because it could contain a part of the brief.
 - **No database connection is in use** during a call.
 
 The marketer can always continue by writing the rule or text manually. A Claude failure never falls back to the mock.
@@ -371,7 +373,15 @@ The marketer can always continue by writing the rule or text manually. A Claude 
 | Present | Claude |
 | Absent | Mock |
 
-The UI always shows which one is active. The key is passed to the SDK explicitly, so the SDK does not look for other credentials.
+The UI always shows which one is active.
+
+**The Claude client** (`internal/llm/claude.go`):
+
+- **Only the key is configurable.** It is passed to the SDK explicitly, and the SDK is told to ignore its environment. An explicit key alone is not enough: the SDK would still read `ANTHROPIC_BASE_URL`, which could send the key and the brief to another address. Redirects are not followed.
+- **Instructions and data are separate.** The system prompt is always the same text. The brief, the answers and `message_goal` are fields of one JSON object in the user message.
+- **Structured output** gets a schema for each call. It has no word for consent or for all customers. It cannot express lengths, ranges or a number of items, so the prompt says these and the parsers check them.
+- **An answer is read only if it ended normally** (`end_turn`).
+- **Every call has a limit** of 16,000 output tokens including the thinking, and shares the two minutes of its analysis or text with the retries.
 
 The mock is a small keyword-based parser. It returns **raw JSON** and streams it in chunks, so it goes through the same parsing and validation as Claude. It cannot know what it failed to understand, therefore:
 
@@ -1105,14 +1115,16 @@ flowchart LR
 | Retry deadline | 30 min |
 | Snapshot validity | 15 min |
 | Large audience warning | More than 50% of customers |
-| Model and effort | Separate for analysis and content |
+| Model | Claude Opus 5.6 |
+| Effort | `medium`, separate for analysis and content. Not measured |
+| Output tokens of one call, with thinking | At most 16,000 |
 | `DEMO_TOOLS` | Off in code, on in the demo Compose file |
 
 With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and choose a provider fault scenario. The API forwards the scenario to the provider. When it is off, these routes are not registered.
 
 ## 14. Testing strategy
 
-`make test` needs only Docker. It uses its own Compose project, a temporary database and a network without internet access, always uses the mock LLM, and cleans up after itself. Building the test image for the first time downloads images and Go modules. Before the Go tests, it checks the Docker build context, where the Claude key can come from and which database each service uses.
+`make test` needs only Docker. It uses its own Compose project, a temporary database and a network without internet access, never calls the real Claude, and cleans up after itself. Building the test image for the first time downloads images and Go modules. Before the Go tests, it checks the Docker build context, where the Claude key can come from and which database each service uses.
 
 | Layer | Covers |
 |---|---|
@@ -1196,6 +1208,8 @@ Scenarios about approval, content and the LLM are added together with those part
 | The dialog, rule and intent were stored as `jsonb` and are loaded again | The same conditions are no conflict, and the content is not stale |
 | Manual rule while the offer or unsupported criteria are open | Rejected until they are answered |
 | Generated JSON is cut at any byte, also inside a letter or an escape | The streamed pieces add up to the stored text |
+| Claude answers with 401, 429 or 529, breaks off in the middle, refuses, or does not keep to the schema | At most 2 retries, and only before an answer starts. One corrective call for the schema. The campaign shows the error, and the mock never answers |
+| Other credentials, headers and addresses for Claude in the environment | Not used |
 | Hostile LLM output | Guarantees G1 to G6 hold (see [Prompt injection](#prompt-injection)) |
 | API key only in the host shell | Mock LLM is used |
 | Application user connects to the provider database | Refused |
@@ -1249,7 +1263,7 @@ internal/
   campaign/         states, versions, analysis, questions and answers, edits, snapshots, generating content, stale content, blockers and warnings, approval, reading and watching a campaign
   segment/          rule validation and SQL building
   content/          intent, variables, lengths, offer checks, previews
-  llm/              shared interface, reading LLM output, mock, example briefs. Planned: Claude client
+  llm/              shared interface, reading LLM output, Claude client with its prompts and schemas, mock, example briefs
   delivery/         pacer, claiming, limiter, retries, periodic checks
   httpapi/          handlers and SSE
   provider/         mock provider
@@ -1257,6 +1271,7 @@ internal/
   seed/             demo customers and edge cases
   service/          health checks, configuration and shutdown
   systemtest/       tests of the environment and of the real worker and API programs
+  testclaude/       local server that answers like the Claude API, only for tests
   testdb/           one database per integration test
 migrations/         SQL migrations of the application database
 deploy/postgres/    creates the databases and users
@@ -1297,7 +1312,8 @@ The time was limited, so these were cut. The core flow comes first.
 | Not done | What this means |
 |---|---|
 | **Evaluation with real Claude** (`make eval`) | Nobody has measured how often a model understands a brief wrongly, misses an offer or follows an injected instruction. The guarantees in the code hold for every model output, and the marketer reviews the rest. The plan is in [LLM evaluation](#llm-evaluation) |
-| **Choice of the model by measurement** | Claude Opus 5.6 is the default without a comparison |
+| **Choice of the model by measurement** | Claude Opus 5.6 with medium effort is the default without a comparison |
+| **Test against the real Claude API** | The tests use a local server that checks requests against the documentation. It cannot prove that the real API accepts the schemas |
 | **Load test** (`make loadtest`) | The rate limit is tested with 3 workers. Throughput, limiter contention and query plans with 200,000 messages are not measured |
 | **Metrics** (`/metrics`) | There are only structured logs and the tables `message_attempts` and `llm_generations` |
 | **Contract tests** | No test compares the responses with `api/openapi.yaml`. They can drift apart without a failing test |

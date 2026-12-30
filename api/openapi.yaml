@@ -469,8 +469,9 @@ components:
         approved_at: { type: [string, 'null'], format: date-time }
         error:
           description: |
-            Why the analysis failed, only in `analysis_failed`. Codes: `llm_error`,
-            `invalid_output`, `timeout`, `interrupted`, `internal_error`.
+            Why the analysis failed, only in `analysis_failed`. Codes: `llm_error`, `refused`,
+            `invalid_output`, `timeout`, `interrupted`, `internal_error`. `refused` means that
+            the AI did not want to answer. Another try would probably end in the same way.
           oneOf:
             - $ref: '#/components/schemas/Problem'
             - type: 'null'
@@ -681,8 +682,8 @@ components:
             - type: 'null'
         error:
           description: |
-            Why the last generation failed. Codes: `llm_error`, `invalid_output`, `timeout`,
-            `interrupted`, `internal_error`. For `invalid_output`, `meta.problems` lists what was
+            Why the last generation failed. Codes: `llm_error`, `refused`, `invalid_output`,
+            `timeout`, `interrupted`, `internal_error`. For `invalid_output`, `meta.problems` lists what was
             wrong with the text.
           oneOf:
             - $ref: '#/components/schemas/Problem'

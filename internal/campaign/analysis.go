@@ -36,19 +36,23 @@ const (
 // because it could contain a part of the brief.
 const (
 	failedLLM         = "llm_error"
+	failedRefused     = "refused" // the model does not want to answer this input
 	failedOutput      = "invalid_output"
 	failedTimeout     = "timeout"
 	failedInterrupted = "interrupted"
 	failedInternal    = "internal_error"
 )
 
-// Mock is the provider that needs a confirmation of what it understood.
-const Mock = "mock"
+// Providers of the LLM. The mock needs a confirmation of what it understood.
+const (
+	Claude = "claude"
+	Mock   = "mock"
+)
 
 // Model is the LLM and what to record about it.
 type Model struct {
 	llm.LLM
-	Provider string // "claude" or Mock
+	Provider string // Claude or Mock
 	Name     string
 }
 
@@ -319,6 +323,29 @@ func ended(ctx context.Context, other string) string {
 	return other
 }
 
+// callFailure says what the error of a call means for the campaign. The log explains
+// it to us, because the marketer can do nothing about a wrong key.
+func callFailure(ctx context.Context, log *slog.Logger, generationID string, err error) *Failure {
+	if ctx.Err() != nil {
+		return &Failure{Code: ended(ctx, failedLLM)}
+	}
+	// The model did not keep to its schema. Like every invalid output, this deserves
+	// the corrective call.
+	var invalid llm.InvalidOutput
+	if errors.As(err, &invalid) {
+		return &Failure{Code: failedOutput, Problems: invalid}
+	}
+	var call *llm.CallError
+	if !errors.As(err, &call) {
+		return &Failure{Code: failedLLM}
+	}
+	log.Warn("the LLM gave no answer", "generation_id", generationID, "reason", call.Reason, "http_status", call.Status, "request_id", call.RequestID)
+	if call.Refused() {
+		return &Failure{Code: failedRefused}
+	}
+	return &Failure{Code: failedLLM}
+}
+
 // call makes one call and records it. An analysis whose offer is not proven comes
 // with a failure and with a result, which is usable if the correction fails.
 func (s *Service) call(ctx context.Context, log *slog.Logger, analysisID string, in llm.AnalysisInput) (result *llm.Analysis, output []byte, failed *Failure) {
@@ -326,7 +353,7 @@ func (s *Service) call(ctx context.Context, log *slog.Logger, analysisID string,
 	reply, err := s.model.Analyze(ctx, in)
 	took := time.Since(start)
 	if err != nil {
-		failed = &Failure{Code: ended(ctx, failedLLM)}
+		failed = callFailure(ctx, log, analysisID, err)
 	} else if a, err := llm.ParseAnalysis(reply.JSON, in); err != nil {
 		failed = &Failure{Code: failedOutput}
 		var invalid llm.InvalidOutput

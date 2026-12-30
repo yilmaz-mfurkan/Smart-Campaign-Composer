@@ -310,6 +310,8 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 **Related choices:** Server-side fallback to another model on refusal stays off, because the model that answers must be the one we evaluated. Opus 5.6 requires 30-day data retention, which is acceptable here because no customer data is sent.
 
+**Known cost:** Both calls use medium effort, which is the default of the API and was not compared with others. A refusal ends in an error, and the marketer continues by hand.
+
 ## Content
 
 ### 16. One recipient over the limit blocks approval
