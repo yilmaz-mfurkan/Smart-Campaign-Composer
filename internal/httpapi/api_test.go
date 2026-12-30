@@ -716,7 +716,13 @@ func TestEventsKeepTheConnectionOpen(t *testing.T) {
 	s.api.keepalive = 20 * time.Millisecond
 	s.inReview()
 	events, _ := s.events()
-	if e := s.next(events); e.name != "state" {
+	// Reading the campaign can take longer than 20 milliseconds, and the connection is
+	// kept open during that time, too.
+	e := s.next(events)
+	for start := time.Now(); e.name == "keepalive" && time.Since(start) < 10*time.Second; {
+		e = s.next(events)
+	}
+	if e.name != "state" {
 		t.Errorf("got %s", e.name)
 	}
 	for range 3 {
