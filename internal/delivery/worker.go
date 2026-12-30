@@ -130,14 +130,7 @@ func (w *Worker) takeMessage(ctx, work context.Context, channel string) (c claim
 		retryIn, err = w.limiter.waitingTime(ctx, channel)
 		return claim{}, permit{}, false, retryIn, err
 	}
-	// This is the last moment to stop. A claim that has started is finished, and its
-	// message is sent within the lifetime of the permit.
-	if ctx.Err() != nil {
-		return claim{}, permit{}, false, 0, cleanUp(work, func(ctx context.Context) error {
-			return w.limiter.giveBack(ctx, p)
-		})
-	}
-	c, found, err = nextMessage(work, w.queue, w.limiter, p)
+	c, found, err = nextMessage(ctx, work, w.queue, w.limiter, p)
 	return c, p, found, 0, err
 }
 

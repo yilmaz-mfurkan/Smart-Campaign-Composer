@@ -96,7 +96,7 @@ func (w *testWorker) prepare() (claim, permit) {
 	w.exec(`UPDATE messages SET next_attempt_at = now() WHERE status = 'pending'`)
 	p := w.limits.mustGet("sms")
 	p.requestedAt = time.Now().Add(time.Minute)
-	c, found, err := nextMessage(context.Background(), w.queue, w.worker.limiter, p)
+	c, found, err := nextMessage(context.Background(), context.Background(), w.queue, w.worker.limiter, p)
 	if err != nil || !found {
 		w.t.Fatalf("got found %v, error %v, want a message", found, err)
 	}

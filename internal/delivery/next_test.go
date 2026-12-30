@@ -38,7 +38,7 @@ func (n *nextTest) testPermit() permit {
 
 func (n *nextTest) next(p permit) (claim, bool) {
 	n.t.Helper()
-	c, found, err := nextMessage(context.Background(), n.queue, n.limits.limiter, p)
+	c, found, err := nextMessage(context.Background(), context.Background(), n.queue, n.limits.limiter, p)
 	if err != nil {
 		n.t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestPermitThatExpiresDuringTheClaim(t *testing.T) {
 	p.requestedAt = time.Now()
 	done := make(chan bool)
 	go func() {
-		_, found, err := nextMessage(ctx, n.queue, n.limits.limiter, p)
+		_, found, err := nextMessage(context.Background(), ctx, n.queue, n.limits.limiter, p)
 		if err != nil {
 			t.Error(err)
 		}
@@ -142,7 +142,7 @@ func TestPermitIsGivenBackIfClaimingFails(t *testing.T) {
 	n := newNextTest(t)
 	p := n.testPermit()
 	n.exec(`ALTER TABLE messages RENAME TO broken`)
-	if _, found, err := nextMessage(context.Background(), n.queue, n.limits.limiter, p); err == nil || found {
+	if _, found, err := nextMessage(context.Background(), context.Background(), n.queue, n.limits.limiter, p); err == nil || found {
 		t.Fatalf("got found %v, error %v, want an error", found, err)
 	}
 	n.testPermit()
@@ -205,7 +205,7 @@ func TestChannelIsCheckedAgainAfterTheClaim(t *testing.T) {
 			}
 			done := make(chan bool, 1)
 			go func() {
-				_, found, err := nextMessage(ctx, q.queue, l.limiter, p)
+				_, found, err := nextMessage(context.Background(), ctx, q.queue, l.limiter, p)
 				if err != nil {
 					t.Error(err)
 				}
@@ -243,7 +243,7 @@ func TestMessageReturnsToTheQueueIfTheCheckFails(t *testing.T) {
 	id := n.add(1, "sms")
 	p := n.testPermit()
 	n.exec(`ALTER TABLE channel_limits RENAME TO broken`)
-	if _, found, err := nextMessage(context.Background(), n.queue, n.limits.limiter, p); err == nil || found {
+	if _, found, err := nextMessage(context.Background(), context.Background(), n.queue, n.limits.limiter, p); err == nil || found {
 		t.Fatalf("got found %v, error %v, want an error", found, err)
 	}
 	n.wantMessage(id, "pending", "")
@@ -316,7 +316,7 @@ func (n *nextTest) cancelWhileWaiting(p permit, lock string, after func(unlock f
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		_, found, err := nextMessage(ctx, n.queue, n.limits.limiter, p)
+		_, found, err := nextMessage(context.Background(), ctx, n.queue, n.limits.limiter, p)
 		if found {
 			n.t.Error("got a message after the cancellation")
 		}
@@ -354,7 +354,7 @@ func TestPermitIsGivenBackIfTheMessageIsLocked(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		nextMessage(ctx, n.queue, n.limits.limiter, p)
+		nextMessage(context.Background(), ctx, n.queue, n.limits.limiter, p)
 	}()
 	n.waitForLock() // the message is claimed, and the last check is waiting
 	unlockMessage := n.lock(`SELECT 1 FROM messages FOR UPDATE`)
@@ -363,4 +363,36 @@ func TestPermitIsGivenBackIfTheMessageIsLocked(t *testing.T) {
 	<-done
 	n.testPermit()
 	unlockMessage()
+}
+
+// Skipping can go on for many messages. If the shutdown starts in the meantime, the
+// message that is being skipped is finished, and the next one is not claimed.
+func TestShutdownWhileSkipping(t *testing.T) {
+	n := newNextTest(t)
+	skippedID, id := n.add(1, "sms"), n.add(2, "sms")
+	n.exec(`UPDATE messages SET next_attempt_at = now() - interval '1 minute' WHERE id = $1`, skippedID)
+	n.exec(`UPDATE customers SET sms_consent = false WHERE id = 1`)
+	p := n.testPermit()
+	unlock := n.lock(`LOCK TABLE customers IN ACCESS EXCLUSIVE MODE`)
+
+	ctx, shutdown := context.WithCancel(context.Background())
+	defer shutdown()
+	found := make(chan bool, 1)
+	go func() {
+		_, ok, err := nextMessage(ctx, context.Background(), n.queue, n.limits.limiter, p)
+		if err != nil {
+			t.Error(err)
+		}
+		found <- ok
+	}()
+	n.waitForLock()
+	shutdown()
+	unlock()
+	if <-found {
+		t.Error("got a message to send after the shutdown started")
+	}
+	n.wantMessage(skippedID, "skipped", "no_consent")
+	n.wantMessage(id, "pending", "")
+	n.wantAttempts(id)
+	n.testPermit() // the permit was given back
 }
