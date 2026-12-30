@@ -8,6 +8,7 @@ import AppIcon from './AppIcon.vue'
 import SentenceText from './SentenceText.vue'
 
 const props = defineProps<{ campaign: Campaign; /** The title above does not show the whole goal. */ showGoal: boolean }>()
+const emit = defineEmits<{ audience: []; details: [] }>()
 
 const intent = computed(() => props.campaign.intent)
 const snapshot = computed(() => props.campaign.snapshot)
@@ -16,6 +17,8 @@ const answers = computed(() => props.campaign.history.reduce((n, round) => n + r
 const everyone = computed(() => props.campaign.rule?.scope === 'ALL_CUSTOMERS')
 const unsupported = computed(() => props.campaign.unsupported)
 const toCheck = computed(() => unsupported.value.length > 0 || props.campaign.assumptions.length > 0)
+/** The API sends no source for an offer that a person set. */
+const setByYou = computed(() => intent.value?.offer.type === 'percent' && !evidence.value)
 const source = ref(false)
 const width = (n: number) => `${snapshot.value?.matched ? Math.min(100, (100 * n) / snapshot.value.matched) : 0}%`
 </script>
@@ -27,11 +30,13 @@ const width = (n: number) => `${snapshot.value?.matched ? Math.min(100, (100 * n
         <h2 id="audience" tabindex="-1"><AppIcon name="people" />{{ count(snapshot.matched, 'matching customer') }}</h2>
         <small>Counted at {{ time(snapshot.counted_at) }}</small>
       </div>
-      <p v-if="campaign.rule" class="rule"><SentenceText :parts="ruleText(campaign.rule)" /></p>
+      <p v-if="campaign.rule" class="rule">
+        <SentenceText :parts="ruleText(campaign.rule)" />&#32;<button id="edit-audience" type="button" class="link" @click="emit('audience')">Edit audience</button>
+      </p>
       <div v-if="intent" class="offer">
         <strong>{{ intent.offer.type === 'percent' ? `${intent.offer.value}% off` : 'No offer' }}</strong>
         <button
-          v-if="evidence"
+          v-if="evidence || setByYou"
           type="button"
           class="source"
           aria-label="Where does this offer come from?"
@@ -42,9 +47,10 @@ const width = (n: number) => `${snapshot.value?.matched ? Math.min(100, (100 * n
           <AppIcon name="info" />
         </button>
         <small>{{ languageName(intent.language) }} · {{ toneName(intent.tone) }}</small>
-        <div v-if="source && evidence" class="pop">
-          <b>{{ evidence.source === 'answer' ? 'From your answer' : 'From your brief' }}</b>
-          <q class="written">{{ evidence.quote }}</q>
+        <button type="button" class="link" @click="emit('details')">Edit details</button>
+        <div v-if="source && (evidence || setByYou)" class="pop">
+          <b>{{ !evidence ? 'Set by you' : evidence.source === 'answer' ? 'From your answer' : 'From your brief' }}</b>
+          <q v-if="evidence" class="written">{{ evidence.quote }}</q>
         </div>
       </div>
       <dl v-if="snapshot" class="consent">

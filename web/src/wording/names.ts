@@ -29,9 +29,21 @@ export function campaignStatus(status: CampaignStatus, unknown: number): { label
   return Object.hasOwn(CAMPAIGN_STATUS, status) ? CAMPAIGN_STATUS[status] : { label: 'Open to see its status', icon: 'info' }
 }
 
+export const CONDITION: Record<string, string> = {
+  city: 'City',
+  abandoned_cart: 'Added to cart, no purchase since',
+  added_to_cart: 'Added to cart',
+  purchased: 'Purchased',
+  not_purchased: 'No purchase',
+  total_spent: 'Total spending',
+  signed_up: 'Signed up',
+}
+export const TONE: Record<string, string> = { friendly: 'Friendly', formal: 'Formal', playful: 'Playful', urgent: 'Urgent' }
+export const LANGUAGE: Record<string, string> = { tr: 'Turkish', en: 'English' }
+
 const known = (names: Record<string, string>) => (code: string) => (Object.hasOwn(names, code) ? names[code]! : code)
-export const toneName = known({ friendly: 'Friendly', formal: 'Formal', playful: 'Playful', urgent: 'Urgent' })
-export const languageName = known({ tr: 'Turkish', en: 'English' })
+export const toneName = known(TONE)
+export const languageName = known(LANGUAGE)
 
 /** Which AI is active. Unknown ones are not guessed. */
 export const aiName = (llm: string | undefined) => ({ mock: 'Demo AI', claude: 'Claude' })[llm ?? '']

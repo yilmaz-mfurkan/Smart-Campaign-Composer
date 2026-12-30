@@ -9,6 +9,8 @@ const props = defineProps<{
   /** ID of the visible reason. */
   reason?: string
   busy?: boolean
+  /** For a dialog. */
+  small?: boolean
 }>()
 const emit = defineEmits<{ press: []; explain: [] }>()
 
@@ -23,7 +25,7 @@ function press() {
   <button
     type="button"
     class="main"
-    :class="{ off: unavailable }"
+    :class="{ off: unavailable, small }"
     :aria-disabled="unavailable || busy || undefined"
     :aria-describedby="unavailable ? reason : undefined"
     @click="press"
@@ -57,8 +59,14 @@ function press() {
   color: var(--on-unavailable);
   cursor: help;
 }
+.small {
+  min-width: 128px;
+  min-height: 39px;
+  padding: 8px 16px;
+  font-size: 14px;
+}
 @media (max-width: 680px) {
-  .main {
+  .main:not(.small) {
     width: 100%;
   }
 }

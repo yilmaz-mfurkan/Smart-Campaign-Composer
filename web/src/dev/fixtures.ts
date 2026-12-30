@@ -1,7 +1,7 @@
 // Invented data for the development page and the tests. Nothing here is part of the
 // production build, and no screen reads it.
 import type {
-  Campaign, CampaignListItem, ChannelDelivery, ChannelState, Clarification, Config, Message, Preview, Question,
+  Action, Campaign, CampaignListItem, ChannelDelivery, ChannelState, Clarification, Config, Message, Preview, Problem, Question,
 } from '../api/types'
 
 export const config: Config = {
@@ -234,6 +234,14 @@ export const states: Record<string, DevState> = {
       blockers: [{ code: 'content_missing', field: 'email.subject' }, { code: 'content_missing', field: 'email.body' }],
     }),
   },
+  'review-manual': {
+    group: 'Review', name: 'Set up by hand, no text yet',
+    campaign: reviewCampaign({
+      history: [], assumptions: [], unsupported: [], offer_evidence: null, lengths: [],
+      channels: [channel('sms', null, 168), channel('email', null, 181)],
+      blockers: ['sms.body', 'email.subject', 'email.body'].map((field) => ({ code: 'content_missing', field })),
+    }),
+  },
   'review-large': { group: 'Review', name: 'Large audience', campaign: reviewCampaign({ ...everyone, warnings: [{ ...largeAudience, meta: { share: 1, threshold: 0.5 } }] }) },
   'review-one-channel': {
     group: 'Review', name: 'SMS off, email without recipients',
@@ -277,4 +285,20 @@ export function campaignList(open?: Campaign): CampaignListItem[] {
     item('c', 'Hafta sonu kahve tadımına davet et', 'sending'),
     item('d', 'Announce our new coffee collection', 'completed'),
   ]
+}
+
+/** Invented problems at the fields of a request. It does not check the values. */
+export function sampleProblems(action: Action): Problem[] {
+  const rule = action.type === 'edit' ? action.rule : action.type === 'answer' ? action.submission.rule : undefined
+  const problems: Problem[] = []
+  if (rule?.scope === 'SEGMENT') {
+    if (!rule.conditions?.length) problems.push({ code: 'empty_rule', field: 'conditions' })
+    rule.conditions?.forEach((c, i) => {
+      if (c.type === 'city') problems.push({ code: 'missing_value', field: `conditions[${i}].in` })
+      else if (c.type === 'total_spent') problems.push({ code: 'invalid_range', field: `conditions[${i}].min` })
+      else problems.push({ code: 'out_of_range', field: `conditions[${i}].within_days`, meta: { min: 1, max: 3650 } })
+    })
+  }
+  if (action.type === 'edit' && action.intent) problems.push({ code: 'percentage_not_allowed', field: 'intent.message_goal' })
+  return problems.length > 0 ? problems : [{ code: 'unknown_value', field: 'something_new' }]
 }

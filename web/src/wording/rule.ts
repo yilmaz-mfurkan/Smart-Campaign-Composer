@@ -9,7 +9,7 @@ export interface Part {
 
 const lira = new Intl.NumberFormat('en-US')
 const liraAndKurus = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 })
-const amount = (n: number) => (Number.isInteger(n) ? lira : liraAndKurus).format(n)
+export const amount = (n: number) => (Number.isInteger(n) ? lira : liraAndKurus).format(n)
 
 const strong = (text: string): Part => ({ text, strong: true })
 const last = (days: number | undefined) =>

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Act, Action, Campaign, Channel, ChannelState, Message, Problem } from '../api/types'
+import type { Act, Action, Campaign, Channel, ChannelState, Intent, Message, Problem, Rule } from '../api/types'
 import AppIcon from '../components/AppIcon.vue'
 import ApprovalBar from '../components/ApprovalBar.vue'
+import AudienceDialog from '../components/AudienceDialog.vue'
 import AudienceSummary from '../components/AudienceSummary.vue'
 import BriefDialog from '../components/BriefDialog.vue'
 import ChannelPanel from '../components/ChannelPanel.vue'
+import DetailsDialog from '../components/DetailsDialog.vue'
 import EditTextDialog from '../components/EditTextDialog.vue'
 import NoticeBox from '../components/NoticeBox.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -58,8 +60,8 @@ async function fix(s: ChannelState, what: Fix['do']) {
     // The version from now. If a newer state arrives while the text is edited, the
     // server must notice that the text was changed by somebody else.
     editing.value = { channel: s.channel, message: s.message, version: props.campaign.version }
-  } else if (what === 'count_again') {
-    await change('audience', { type: 'count_again', version: props.campaign.version })
+  } else if (what === 'count_again' || what === 'audience') {
+    await fixAudience(what)
   } else if (s.message) {
     // Nobody says who wrote the text, so it is never replaced without asking.
     asking.value[s.channel] = what
@@ -85,6 +87,29 @@ async function save(message: Message) {
   delete asking.value[edit.channel]
 }
 
+/* --- audience and message details --- */
+const setting = ref<{ dialog: 'audience' | 'details'; version: number } | null>(null)
+function open(dialog: 'audience' | 'details') {
+  // The version from now, for the same reason as with a text.
+  if (!running.value) setting.value = { dialog, version: props.campaign.version }
+}
+async function fixAudience(what: Fix['do']) {
+  if (what === 'audience') open('audience')
+  if (what === 'count_again') await change('audience', { type: 'count_again', version: props.campaign.version })
+}
+async function saveRule(rule: Rule, changed: boolean) {
+  if (setting.value && changed) await run({ type: 'edit', version: setting.value.version, rule })
+}
+async function saveIntent(intent: Intent) {
+  if (setting.value) await run({ type: 'edit', version: setting.value.version, intent })
+}
+/** The new number is what the marketer waits for, so it gets the focus. */
+async function audienceSaved() {
+  setting.value = null
+  await nextTick()
+  document.getElementById('audience')?.focus()
+}
+
 /* --- approval --- */
 // An acceptance is only valid for the audience that was on the screen.
 const accepted = ref<string[]>([])
@@ -96,7 +121,7 @@ const hold = computed(() =>
     warnings: props.campaign.warnings,
     acknowledged: accepted.value,
     saving: running.value !== null,
-    unsaved: editing.value !== null,
+    unsaved: editing.value !== null || setting.value !== null,
     asking: props.campaign.channels.filter((c) => c.selected && asking.value[c.channel]).map((c) => c.channel),
   }),
 )
@@ -150,18 +175,20 @@ const viewingBrief = ref(false)
       </template>
     </PageHeader>
 
-    <AudienceSummary :campaign :show-goal="clipped || campaign.title !== campaign.intent?.message_goal" />
+    <AudienceSummary :campaign :show-goal="clipped || campaign.title !== campaign.intent?.message_goal" @audience="open('audience')" @details="open('details')" />
 
     <div v-if="pageBlockers.length > 0 || failure?.place === 'audience'" id="page-notices" class="notices">
       <NoticeBox v-for="b in pageBlockers" :key="`${b.code} ${b.field}`" kind="problem" :title="blockerText(b).title" :detail="blockerText(b).detail">
-        <template v-if="blockerText(b).fixes.some((f) => f.do === 'count_again')" #actions>
+        <template v-if="blockerText(b).fixes.length > 0" #actions>
           <button
+            v-for="f in blockerText(b).fixes"
+            :key="f.do"
             type="button"
             class="button"
             :aria-disabled="running !== null || undefined"
-            @click="change('audience', { type: 'count_again', version: campaign.version })"
+            @click="fixAudience(f.do)"
           >
-            <AppIcon name="redo" />{{ running === 'count_again' ? 'Counting…' : 'Count again' }}
+            <AppIcon :name="f.icon" />{{ f.do === 'count_again' && running === 'count_again' ? 'Counting…' : f.label }}
           </button>
         </template>
       </NoticeBox>
@@ -194,6 +221,11 @@ const viewingBrief = ref(false)
           <input v-model="accepted" type="checkbox" :value="w.code" />
           {{ w.code === 'large_audience' ? 'I understand and want to send to this audience.' : 'I understand and want to continue.' }}
         </label>
+        <template v-if="warningText(w).fixes.some((f) => f.do === 'audience')" #actions>
+          <button type="button" class="button" :aria-disabled="running !== null || undefined" @click="fixAudience('audience')">
+            <AppIcon name="people" />Edit audience
+          </button>
+        </template>
       </NoticeBox>
       <NoticeBox v-if="failure?.place === 'approval'" kind="problem" role="alert" :title="failure.text.title" :detail="failure.text.detail" />
     </div>
@@ -202,6 +234,19 @@ const viewingBrief = ref(false)
     <SetupHistory :history="campaign.history" />
 
     <BriefDialog v-if="viewingBrief" :brief="campaign.brief" @close="viewingBrief = false" @reuse="emit('reuse')" />
+    <AudienceDialog
+      v-if="setting?.dialog === 'audience' && campaign.rule"
+      title="Edit audience"
+      note="A different audience marks your messages as outdated."
+      button="Save and count"
+      busy-text="Counting…"
+      :rule="campaign.rule"
+      :assumptions="campaign.assumptions"
+      :save="saveRule"
+      @close="setting = null"
+      @saved="audienceSaved"
+    />
+    <DetailsDialog v-if="setting?.dialog === 'details' && campaign.intent" :intent="campaign.intent" :save="saveIntent" @close="setting = null" />
     <EditTextDialog
       v-if="editing"
       :channel="editing.channel"

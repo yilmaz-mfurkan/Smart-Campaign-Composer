@@ -8,7 +8,7 @@ import type { Act } from '../api/types'
 import AppShell from '../components/AppShell.vue'
 import BriefScreen from '../screens/BriefScreen.vue'
 import CampaignView from '../screens/CampaignView.vue'
-import { campaignList, config, states } from './fixtures'
+import { campaignList, config, sampleProblems, states } from './fixtures'
 
 const props = defineProps<{ state?: string }>()
 const router = useRouter()
@@ -19,7 +19,7 @@ const groups = computed(() => Object.groupBy(Object.entries(states), ([, s]) => 
 const list = computed(() => ({ kind: 'ready' as const, items: key.value === 'brief' ? [] : campaignList(current.value.campaign) }))
 
 const brief = ref('')
-const fails = ref(false)
+const answer = ref<'accepts' | 'unreachable' | 'invalid'>('accepts')
 const sent = ref('')
 watch(key, () => (sent.value = ''))
 
@@ -27,7 +27,8 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 700))
 const act: Act = async (action) => {
   sent.value = JSON.stringify(action, null, 2)
   await pause()
-  if (fails.value) throw new ApiError(0, { code: 'server_unreachable' })
+  if (answer.value === 'unreachable') throw new ApiError(0, { code: 'server_unreachable' })
+  if (answer.value === 'invalid') throw new ApiError(422, { code: 'invalid_input' }, undefined, sampleProblems(action))
 }
 function reuse(text: string) {
   brief.value = text
@@ -48,7 +49,11 @@ function reuse(text: string) {
           <option v-for="[id, s] in entries" :key="id" :value="id">{{ s.name }}</option>
         </optgroup>
       </select>
-      <label><input v-model="fails" type="checkbox" /> The server can’t be reached</label>
+      <select v-model="answer" aria-label="Answer of the server">
+        <option value="accepts">Server accepts, and nothing changes here</option>
+        <option value="unreachable">Server can’t be reached</option>
+        <option value="invalid">Server finds invalid values</option>
+      </select>
       <pre v-if="sent">{{ sent }}</pre>
     </details>
   </aside>

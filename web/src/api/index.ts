@@ -20,7 +20,9 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
     throw new ApiError(0, { code: UNREACHABLE })
   }
   if (response.ok && data !== null) return data as T
-  throw new ApiError(response.status, problemOf(response.status, data))
+  const problem = problemOf(response.status, data)
+  const { campaign, problems } = problem as { campaign?: Campaign; problems?: Problem[] }
+  throw new ApiError(response.status, problem, campaign, problems)
 }
 
 /** The proxy answers with a page of its own if the API is not running. */

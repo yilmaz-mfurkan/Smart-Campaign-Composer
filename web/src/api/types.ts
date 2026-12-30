@@ -263,6 +263,8 @@ export interface ContentDelta {
 export type Action =
   | { type: 'analyze' }
   | { type: 'answer'; submission: Submission }
+  /** Rule and intent are both needed after a failed analysis. */
+  | { type: 'edit'; version: number; rule?: Rule; intent?: Intent }
   | { type: 'save_message'; version: number; channel: Channel; message: Message }
   | { type: 'select_channels'; version: number; channels: Channel[] }
   | { type: 'write'; version: number; channel: Channel; shorten: boolean }

@@ -8,12 +8,15 @@ export class ApiError extends Error {
   readonly problem: Problem
   /** The current state, if the server sent it with a conflict. */
   readonly campaign: Campaign | undefined
+  /** Everything that is wrong with the request, each with its field. */
+  readonly problems: Problem[]
 
-  constructor(status: number, problem: Problem, campaign?: Campaign) {
+  constructor(status: number, problem: Problem, campaign?: Campaign, problems: Problem[] = []) {
     super(problem.code) // no values, because errors reach the console
     this.name = 'ApiError'
     this.status = status
     this.problem = problem
     this.campaign = campaign
+    this.problems = problems
   }
 }

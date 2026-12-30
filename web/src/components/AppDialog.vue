@@ -23,7 +23,8 @@ onBeforeUnmount(() => {
 })
 
 function focusFirst() {
-  const first = dialog.value?.querySelector<HTMLElement>('input, textarea, select') ?? dialog.value?.querySelector<HTMLElement>('h2')
+  const fields = 'input:checked, input:not([type="radio"]), textarea, select'
+  const first = dialog.value?.querySelector<HTMLElement>(fields) ?? dialog.value?.querySelector<HTMLElement>('h2')
   first?.focus()
 }
 

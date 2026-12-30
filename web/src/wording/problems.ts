@@ -7,7 +7,7 @@ import { channelWord } from './names'
 
 /** What a button of a notice does. */
 export interface Fix {
-  do: 'write' | 'shorten' | 'edit' | 'count_again'
+  do: 'write' | 'shorten' | 'edit' | 'count_again' | 'audience'
   label: string
   icon: IconName
 }
@@ -25,6 +25,7 @@ export const FIX = {
   shorten: { do: 'shorten', label: 'Shorten with AI', icon: 'spark' },
   edit: { do: 'edit', label: 'Edit', icon: 'edit' },
   writeMyself: { do: 'edit', label: 'Write myself', icon: 'edit' },
+  editAudience: { do: 'audience', label: 'Edit audience', icon: 'people' },
   countAgain: { do: 'count_again', label: 'Count again', icon: 'redo' },
 } satisfies Record<string, Fix>
 
@@ -93,9 +94,9 @@ export function blockerText(p: Problem): ProblemText {
     case 'no_channel_selected':
       return { title: 'No channel selected', detail: 'Turn on SMS or email to continue.', fixes: [] }
     case 'no_eligible_recipients':
-      return { title: 'No recipients', detail: 'None of the matching customers can receive the selected channels.', fixes: [] }
+      return { title: 'No recipients', detail: 'None of the matching customers can receive the selected channels.', fixes: [FIX.editAudience] }
     case 'empty_audience':
-      return { title: 'No customers match this audience', detail: 'Start a new campaign with a wider audience. “View brief” has your text.', fixes: [] }
+      return { title: 'No customers match this audience', detail: 'Change or remove a condition.', fixes: [FIX.editAudience] }
     case 'snapshot_expired':
       return { title: 'The audience count is too old', detail: 'It was counted more than 15 minutes ago.', fixes: [FIX.countAgain] }
   }
@@ -111,7 +112,7 @@ export function warningText(w: Warning): ProblemText {
   switch (w.code) {
     case 'large_audience': {
       const share = num(w, 'share')
-      return { title: share === undefined ? 'This audience is very large' : `This audience matches ${Math.round(share * 100)}% of all customers`, fixes: [] }
+      return { title: share === undefined ? 'This audience is very large' : `This audience matches ${Math.round(share * 100)}% of all customers`, fixes: [FIX.editAudience] }
     }
     case 'channel_without_recipients':
       return { title: 'No recipients', detail: `None of the matching customers can receive ${name}. No ${name} will be sent.`, fixes: [] }
@@ -166,6 +167,8 @@ export function errorText(error: unknown): ErrorText {
   switch (error instanceof ApiError ? error.problem.code : '') {
     case UNREACHABLE:
       return { title: 'The server can’t be reached', detail: 'Nothing you saved is lost. Try again.' }
+    case 'invalid_input':
+      return { title: 'Some values can’t be used', detail: 'Nothing was saved.' }
     case 'version_conflict':
       return { title: 'This campaign changed somewhere else', detail: 'Your change is not saved.' }
     case 'stale_answers':

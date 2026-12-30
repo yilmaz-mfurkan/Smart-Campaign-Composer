@@ -97,7 +97,7 @@ async function submit() {
     <p class="muted">Names can make a message longer. The longest version is checked after saving.</p>
     <template #actions="{ close }">
       <button type="button" class="button" @click="close">Cancel</button>
-      <MainButton class="save" :busy @press="submit">{{ busy ? 'Saving…' : 'Save changes' }}</MainButton>
+      <MainButton small :busy @press="submit">{{ busy ? 'Saving…' : 'Save changes' }}</MainButton>
     </template>
   </AppDialog>
 </template>
@@ -131,12 +131,5 @@ small {
 }
 p {
   font-size: 13px;
-}
-.save {
-  width: auto;
-  min-height: 39px;
-  min-width: 128px;
-  padding: 8px 16px;
-  font-size: 14px;
 }
 </style>
