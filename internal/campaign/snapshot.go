@@ -106,6 +106,18 @@ func storeSnapshot(ctx context.Context, tx pgx.Tx, campaignID string, rule segme
 	return s, nil
 }
 
+func readSnapshot(ctx context.Context, db queryer, id int64) (Snapshot, error) {
+	s := Snapshot{ID: id}
+	err := db.QueryRow(ctx, `
+		SELECT rule_version, reference_time, customer_count, matched_count, sms_count, email_count
+		FROM audience_snapshots WHERE id = $1`, id).
+		Scan(&s.RuleVersion, &s.ReferenceTime, &s.Customers, &s.Matched, &s.SMS, &s.Email)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("read snapshot: %w", err)
+	}
+	return s, nil
+}
+
 // CompareSnapshots returns how many customers are only in the new snapshot and
 // how many are only in the old one.
 func CompareSnapshots(ctx context.Context, db queryer, oldID, newID int64) (added, removed int, err error) {

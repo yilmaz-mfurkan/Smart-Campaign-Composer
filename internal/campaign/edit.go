@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -53,34 +52,20 @@ func (s *Service) Edit(ctx context.Context, campaignID string, version int, e Ed
 // apply checks the whole edit and returns the rule, which can be the current one.
 func (c *locked) apply(e Edit) (rule segment.Rule, err error) {
 	var invalid InvalidInput
-	missing := func(field string) { invalid = append(invalid, content.Problem{Code: "missing_value", Field: field}) }
-
+	var problems []content.Problem
 	rule = c.Rule
-	if e.Rule != nil {
-		rule, err = segment.ParseJSON(e.Rule)
-		var problems segment.InvalidRule
-		if errors.As(err, &problems) {
-			for _, p := range problems {
-				invalid = append(invalid, content.Problem(p))
-			}
-		} else if err != nil {
-			return rule, fmt.Errorf("edit: %w", err)
+	// After a failed analysis, there is nothing that could stay as it is.
+	if e.Rule != nil || c.Status == AnalysisFailed {
+		if rule, problems, err = parseRule(e.Rule); err != nil {
+			return rule, err
 		}
-	} else if c.Status == AnalysisFailed {
-		missing("rule")
+		invalid = append(invalid, problems...)
 	}
-
-	if e.Intent != nil {
-		intent, _, err := content.ParseIntent(e.Intent)
-		var problems content.InvalidIntent
-		if errors.As(err, &problems) {
-			invalid = append(invalid, problems...)
-		} else if err != nil {
-			return rule, fmt.Errorf("edit: %w", err)
+	if e.Intent != nil || c.Status == AnalysisFailed {
+		if c.Intent, problems, err = parseIntent(e.Intent); err != nil {
+			return rule, err
 		}
-		c.Intent = intent
-	} else if c.Status == AnalysisFailed {
-		missing("intent")
+		invalid = append(invalid, problems...)
 	}
 
 	channels := e.Channels
@@ -88,7 +73,6 @@ func (c *locked) apply(e Edit) (rule segment.Rule, err error) {
 		channels = allChannels
 	}
 	if channels != nil {
-		var problems []content.Problem
 		c.Channels, problems = parseChannels(channels)
 		invalid = append(invalid, problems...)
 	}
@@ -97,6 +81,36 @@ func (c *locked) apply(e Edit) (rule segment.Rule, err error) {
 		return rule, invalid
 	}
 	return rule, nil
+}
+
+// parseRule reads a complete rule with its scope from the marketer. It can be a rule
+// for all customers, so it is never for the LLM.
+func parseRule(data []byte) (segment.Rule, []content.Problem, error) {
+	if data == nil {
+		return segment.Rule{}, []content.Problem{{Code: "missing_value", Field: "rule"}}, nil
+	}
+	rule, err := segment.ParseJSON(data)
+	var invalid segment.InvalidRule
+	if errors.As(err, &invalid) {
+		var problems []content.Problem
+		for _, p := range invalid {
+			problems = append(problems, content.Problem(p))
+		}
+		return segment.Rule{}, problems, nil
+	}
+	return rule, nil, err
+}
+
+func parseIntent(data []byte) (content.Intent, []content.Problem, error) {
+	if data == nil {
+		return content.Intent{}, []content.Problem{{Code: "missing_value", Field: "intent"}}, nil
+	}
+	intent, _, err := content.ParseIntent(data)
+	var invalid content.InvalidIntent
+	if errors.As(err, &invalid) {
+		return content.Intent{}, invalid, nil
+	}
+	return intent, nil, err
 }
 
 // parseChannels checks a selection and returns it, always in the same order.

@@ -91,7 +91,7 @@ stateDiagram-v2
     completed --> [*]
 ```
 
-- **`campaign.Service` makes these changes**, up to `review`. It is not connected to the API yet. Every change locks the campaign, then checks its status and the version that was on the screen, and only then writes.
+- **`campaign.Service` makes these changes**, up to `sending`. The worker makes the last one. Every change locks the campaign, then checks its status and the version that was on the screen, and only then writes.
 - `needs_input` is resolved by answering every question of a round (see [Questions and answers](#questions-and-answers)).
 - Entering `review` from analysis creates an audience snapshot and starts content generation for the selected channels. There is no separate approval step for the intent.
 - After approval the campaign is locked. Edits return `409 campaign_locked`.
@@ -576,9 +576,9 @@ In one transaction, the API:
 
 1. Locks the campaign row.
 2. If it is already approved, returns `200` with the original result for an identical payload, or `409 already_approved` for a different one.
-3. Compares version, snapshot and payload with the stored state, and recomputes the blockers.
-4. Renders the final text for each eligible recipient and copies the current destination address.
-5. Inserts all messages as `pending` and moves the campaign to `sending`.
+3. Compares version, snapshot and payload with the stored state, and recomputes the blockers and the warnings that must be acknowledged. Rules and intents are compared by their meaning, and texts character by character.
+4. Renders the final text for each eligible recipient and copies the current destination address. The names are those of the snapshot, because their lengths were checked.
+5. Inserts all messages as `pending`, checks that their number is the approved one, stores the request as `approved_payload` and moves the campaign to `sending`.
 
 A crash therefore leaves either no messages or all of them.
 
