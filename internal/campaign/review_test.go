@@ -271,6 +271,19 @@ func TestRefreshMeasuresAgainAndKeepsContentCurrent(t *testing.T) {
 	}
 }
 
+// Every other test checks a snapshot at the moment it describes, so it would not
+// notice if the current time was ignored.
+func TestOldSnapshotBlocksApproval(t *testing.T) {
+	c := newTestCampaign(t)
+	s := c.mustCreate(rule(t, segment.AllCustomers, ""))
+	if r := c.checkSnapshot(s, reference.Add(15*time.Minute-time.Second), "a", "a"); len(r.Blockers) > 0 {
+		t.Errorf("before 15 minutes: got blockers %q", blockers(r))
+	}
+	if got := blockers(c.checkSnapshot(s, reference.Add(15*time.Minute), "a", "a")); !slices.Equal(got, []string{"snapshot_expired audience"}) {
+		t.Errorf("after 15 minutes: got blockers %q", got)
+	}
+}
+
 // The members were stored for another rule, so the marketer would approve people
 // the rule on the screen does not select. This would be a bug in our code.
 func TestSnapshotOfAnotherRuleIsAnError(t *testing.T) {
