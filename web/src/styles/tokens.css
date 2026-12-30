@@ -1,0 +1,60 @@
+/* DESIGN.md, section 4 */
+:root {
+  --rail: #0c332b;
+  --rail-active: #245749;
+  --rail-hover: #255247;
+  --rail-text: #ecf5ef;
+  --rail-muted: #c0d7cf;
+  --rail-label: #a6c7bb;
+  --accent: #ffe397;
+  --accent-hover: #ffefbb;
+  --on-accent: #19362d;
+  --accent-text: #ffeba9;
+
+  --bg: #f4f7f5;
+  --surface: #ffffff;
+  --ink: #142d28;
+  --muted: #526860;
+  --line: #d9e3df;
+  --field-line: #6f897d;
+  --primary: #086552;
+  --primary-hover: #064939;
+  --unavailable: #dde6e1;
+  --on-unavailable: #435b52;
+  --switch-off: #6f8179;
+  --summary: #e6f0eb;
+  --summary-line: #c5d8ce;
+  --summary-muted: #47625a;
+  --selected: #e8f4ec;
+  --focus: #0d886c;
+
+  --problem-bg: #fff0f1;
+  --problem: #a52639;
+  --warning-bg: #fff6df;
+  --warning: #884608;
+  --good-bg: #eaf8f4;
+  --good: #0a6559;
+  --check-bg: #fffbef;
+  --check-line: #ecdcae;
+  --check-strong-bg: #fff3d3;
+  --check-strong-line: #e6cd8a;
+  --unknown-bg: #f6f1ff;
+  --unknown: #613b89;
+
+  --part-sent: #14725a;
+  --part-unknown: #935acc;
+  --part-failed: #ca4254;
+  --part-skipped: #6b8278;
+  --part-sending: #3f9a77;
+  --part-pending: #e5ede9;
+  --part-pending-line: #83998f;
+
+  --pad: 22px;
+}
+
+/* Low desktop screens, so that approval is visible without much scrolling. */
+@media (min-width: 1051px) and (max-height: 815px) {
+  :root {
+    --pad: 17px;
+  }
+}
