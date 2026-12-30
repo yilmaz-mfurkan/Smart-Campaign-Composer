@@ -979,6 +979,8 @@ Scenarios about approval, content and the LLM are added together with those part
 | The LLM quotes "%50" from "%50'ye varan", or its value contradicts the quote | The offer is not accepted |
 | Rule changed and restored, conditions reordered, other evidence | The content is not stale |
 | A very long name of a customer without consent | Does not count for the length |
+| Names and consent change after the snapshot | The lengths stay those of the snapshot, because its values are sent |
+| `{{last_name}}` as the whole text, and one recipient has no last name | The approval is blocked. The provider would refuse the message |
 | Refreshed audience with longer names | The length blocks the approval, and the content is not stale |
 | Exactly half of all customers, and one more | Only one more is a warning |
 | A rule that was never validated (`Rule{}`), also if the error is ignored | Nobody is selected, and no snapshot is stored |
