@@ -259,6 +259,7 @@ func TestCheckGenerated(t *testing.T) {
 		"1.el/2.el ürünlerde":                nil,
 		"2.500.000.000 TL":                   nil,
 		"31.12.2026 18.00-23.00":             nil,
+		"31.12.2026 18.00-23 arası":          nil,
 		"n11.co":                             link,
 		"https://example.com/x":              link,
 		"HTTP://1.2.3.4":                     link,
@@ -278,6 +279,8 @@ func TestCheckGenerated(t *testing.T) {
 		"0212 222 0 222":                     phone,
 		"0850 2 220 220":                     phone,
 		"850 222 0 900":                      phone,
+		"5000000001":                         phone,
+		"0850222 0 900":                      phone,
 		"0090 850 222 0 900":                 phone,
 		"444 2026":                           phone, // 444 2 026
 		"0 850 222 09 00":                    phone,
