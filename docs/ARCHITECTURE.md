@@ -377,6 +377,7 @@ The words for limits are a list, and a list cannot be complete. A wording that i
 |---|---|
 | Proves exactly the value | Accepted |
 | Not in the brief or an answer, or proves another value | Wrong: one corrective call |
+| Contains only a piece of a percentage, such as `%` or `%3` from "%30" | Wrong: one corrective call |
 | Unclear, or several percentages | The marketer is asked |
 
 The percentages are read from the brief at the position of the quote. "%50" quoted from "%50'ye varan" is therefore unclear as well.

@@ -166,6 +166,9 @@ const (
 // the brief or an answer. The quote alone is not enough: from "%50'ye varan", the
 // LLM could quote only "%50". So this looks at the percentages in the brief that
 // the quote touches, together with the words around them.
+//
+// A quote that cuts through a percentage, such as "%3" from "%30", is no quote of
+// it. The same words can still be complete in another place.
 func CheckEvidence(percent int, quote string, sources ...string) Evidence {
 	quote = normalize(quote)
 	if quote == "" {
@@ -181,24 +184,35 @@ func CheckEvidence(percent int, quote string, sources ...string) Evidence {
 			if i < 0 {
 				break
 			}
-			quoted = true
 			start, end := from+i, from+i+len(quote)
+			var here []int
+			cut := false
 			for _, p := range all {
 				switch {
 				case p.end <= start || p.start >= end: // not part of the quote
 				case !p.clear:
 					unclear = true
-				case !slices.Contains(values, p.value):
-					values = append(values, p.value)
+				case p.start < start || p.end > end:
+					cut = true
+				default:
+					here = append(here, p.value)
 				}
+			}
+			if !cut {
+				quoted = true
+				values = append(values, here...)
 			}
 			from = end
 		}
 	}
+	slices.Sort(values)
+	values = slices.Compact(values)
 	switch {
+	case unclear:
+		return EvidenceUnclear
 	case !quoted:
 		return EvidenceWrong
-	case unclear || len(values) == 0:
+	case len(values) == 0:
 		return EvidenceUnclear
 	case !slices.Contains(values, percent):
 		return EvidenceWrong

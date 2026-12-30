@@ -224,7 +224,7 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 | The quote | Result |
 |---|---|
 | Contains one percentage, equal to the value | Accepted |
-| Is not in the brief, or contains only other percentages | The LLM is wrong. One corrective call |
+| Is not in the brief, contains only other percentages or only a piece of one ("%3" from "%30") | The LLM is wrong. One corrective call |
 | Cannot be read for certain: no digits ("yüzde otuz"), several numbers, a range ("%20-30") or an upper limit ("%50'ye varan") | The marketer is asked |
 
 The words around the quote count as well. Otherwise the LLM could quote only "%50" from "%50'ye varan", and customers would be promised a flat 50%.

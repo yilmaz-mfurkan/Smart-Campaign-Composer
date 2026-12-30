@@ -190,7 +190,15 @@ func TestCheckEvidence(t *testing.T) {
 		{"cut in a range with words", 20, "%20", []string{"%20 ile %30 arası"}, EvidenceUnclear},
 		{"with a deadline", 30, "%30 indirim", []string{"Cuma'ya kadar %30 indirim yapalım"}, EvidenceMatches},
 		{"cut inside a number", 3, "%3", []string{brief}, EvidenceWrong},
-		{"cut before the sign", 30, "30", []string{brief}, EvidenceMatches},
+		// A piece of a percentage proves nothing. The LLM has to quote again.
+		{"only the number", 30, "30", []string{brief}, EvidenceWrong},
+		{"only the sign", 30, "%", []string{brief}, EvidenceWrong},
+		{"part of the number", 30, "%3", []string{brief}, EvidenceWrong},
+		{"last digit", 30, "0 indirim", []string{brief}, EvidenceWrong},
+		{"only the word", 30, "yüzde", []string{"yüzde 30 indirim"}, EvidenceWrong},
+		{"whole and a piece of another", 30, "0 yerine %30", []string{"%20 yerine %30 olsun"}, EvidenceWrong},
+		{"whole in one place, a piece in another", 3, "%3", []string{"Kargoda %3, sepette %30"}, EvidenceMatches},
+		{"piece of an upper limit", 50, "%", []string{"%50'ye varan indirim"}, EvidenceUnclear},
 		{"also used as an upper limit", 50, "%50", []string{"%50 indirim, yani %50'ye varan"}, EvidenceUnclear},
 	}
 	for _, tt := range tests {
