@@ -48,6 +48,7 @@ type Length struct {
 	Limit   int
 	Longest int
 	TooLong int // number of recipients whose text is over the limit
+	Empty   int // number of recipients whose text has only spaces, or nothing
 }
 
 // CheckCampaign decides whether a campaign can be approved. The page of the
@@ -115,7 +116,11 @@ func measure(ctx context.Context, db queryer, s State) (lengths []Length, err er
 			if t.channel == content.SMS && !agreedSMS || t.channel == content.Email && !agreedEmail {
 				continue
 			}
-			n := content.Length(content.Personalize(t.text, customer))
+			personalized := content.Personalize(t.text, customer)
+			if strings.TrimSpace(personalized) == "" {
+				lengths[i].Empty++
+			}
+			n := content.Length(personalized)
 			lengths[i].Longest = max(lengths[i].Longest, n)
 			if n > lengths[i].Limit {
 				lengths[i].TooLong++
@@ -194,6 +199,9 @@ func evaluate(s State, lengths []Length, now time.Time) Review {
 		}
 	}
 	for _, l := range lengths {
+		if l.Empty > 0 { // "{{last_name}}" for a customer without one
+			block("content_empty", l.Field, map[string]any{"affected_recipients": l.Empty})
+		}
 		if l.TooLong > 0 {
 			block("content_too_long", l.Field, map[string]any{
 				"limit": l.Limit, "longest": l.Longest, "over_by": l.Longest - l.Limit, "affected_recipients": l.TooLong})

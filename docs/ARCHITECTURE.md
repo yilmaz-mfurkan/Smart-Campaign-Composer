@@ -320,7 +320,8 @@ The number of all customers, the counts and the members come from **one SQL stat
 |---|---|
 | At most 160 characters after personalization, for every recipient | SMS body |
 | At most 80 characters after personalization, for every recipient | Email subject |
-| At most 5,000 characters after personalization, for every recipient | Email body |
+| At most 3,000 characters after personalization, for every recipient. A request to the provider then always stays below its 64 KB, also with the longest escaping | Email body |
+| Not empty after personalization, for every recipient. `{{last_name}}` alone is empty for a customer without one | All text |
 | One line | Email subject |
 | No control characters except line breaks and tabs. Postgres cannot store a null character | All text, `message_goal` and `evidence` |
 | Only `{{first_name}}`, `{{last_name}}` and `{{city}}`. Any other `{` or `}` is an error | All text |
@@ -389,14 +390,14 @@ The API computes whether a campaign can be approved. The UI only displays the re
     { "code": "offer_mismatch", "field": "sms.body", "requires_acknowledgement": false, "meta": { "offer": 30 } }
   ],
   "lengths": [
-    { "field": "sms.body", "limit": 160, "longest": 172, "too_long": 3 }
+    { "field": "sms.body", "limit": 160, "longest": 172, "too_long": 3, "empty": 0 }
   ]
 }
 ```
 
 | Blocker | Cause |
 |---|---|
-| `content_missing`, `content_too_long`, `unknown_variable`, `control_character`, `subject_not_one_line` | Content of a selected channel is not valid |
+| `content_missing`, `content_empty`, `content_too_long`, `unknown_variable`, `control_character`, `subject_not_one_line` | Content of a selected channel is not valid |
 | `content_stale` | The rule or intent has other values than the ones the text was written for |
 | `generation_in_progress` | A selected channel is still being generated |
 | `no_channel_selected` | No channel is enabled |

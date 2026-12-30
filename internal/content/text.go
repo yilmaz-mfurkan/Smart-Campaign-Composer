@@ -119,9 +119,12 @@ type Field struct {
 }
 
 // Fields returns the texts a channel has.
+//
+// The provider refuses requests over 64 KB. A line break takes the most room, 16
+// bytes after HTML and JSON escaping, so 3000 characters always fit.
 func Fields(channel string, m Message) []Field {
 	if channel == Email {
-		return []Field{{"email.subject", m.Subject, 80}, {"email.body", m.Body, 5000}}
+		return []Field{{"email.subject", m.Subject, 80}, {"email.body", m.Body, 3000}}
 	}
 	return []Field{{channel + ".body", m.Body, 160}}
 }

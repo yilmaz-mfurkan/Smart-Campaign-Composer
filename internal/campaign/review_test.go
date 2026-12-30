@@ -187,7 +187,7 @@ func TestLengthsAreMeasuredPerChannel(t *testing.T) {
 	c.exec(`UPDATE customers SET first_name = 'Selahaddin' WHERE id = 5`)                      // only SMS
 	c.exec(`UPDATE customers SET first_name = 'S' || U&'\0327' || 'eyma Nur' WHERE id = 2`)    // only email, 9 letters
 	c.exec(`UPDATE customers SET first_name = 'Abdurrahman Muhammed Selahaddin' WHERE id = 4`) // agreed to nothing
-	body := Length{Field: "email.body", Limit: 5000, Longest: 7}
+	body := Length{Field: "email.body", Limit: 3000, Longest: 7}
 
 	// The longest is returned even if everything fits.
 	r := c.check("{{first_name}}", "{{first_name}}")
@@ -205,7 +205,7 @@ func TestLengthsAreMeasuredPerChannel(t *testing.T) {
 
 	// One recipient over the limit blocks the approval.
 	r = c.check(strings.Repeat("ş", 151)+"{{first_name}}", strings.Repeat("ğ", 78)+"{{first_name}}")
-	c.wantLengths(r, Length{"sms.body", 160, 161, 1}, Length{"email.subject", 80, 87, 3}, body)
+	c.wantLengths(r, Length{Field: "sms.body", Limit: 160, Longest: 161, TooLong: 1}, Length{Field: "email.subject", Limit: 80, Longest: 87, TooLong: 3}, body)
 	if got := blockers(r); !slices.Equal(got, []string{"content_too_long sms.body", "content_too_long email.subject"}) {
 		t.Errorf("got blockers %q", got)
 	}
@@ -218,6 +218,24 @@ func TestNoLengthWithoutRecipientsOrText(t *testing.T) {
 	c.wantLengths(c.check(" ", "a"))
 	c.exec(`UPDATE customers SET sms_consent = false`)
 	c.wantLengths(c.check("{{first_name}}", "a"))
+}
+
+// The provider refuses an empty text, and a customer should not get one either.
+func TestTextThatIsEmptyForARecipientBlocksApproval(t *testing.T) {
+	c := newTestCampaign(t)
+	c.exec(`UPDATE customers SET last_name = 'Ak'`)
+	c.exec(`UPDATE customers SET last_name = '' WHERE id IN (1, 2)`) // both agreed to email, only 1 to SMS
+	c.exec(`UPDATE customers SET last_name = ' ' WHERE id = 4`)      // agreed to nothing
+	r := c.check("{{last_name}}", " {{last_name}} ")
+	if got := blockers(r); !slices.Equal(got, []string{"content_empty sms.body", "content_empty email.subject"}) {
+		t.Fatalf("got blockers %q", got)
+	}
+	if sms, subject := r.Blockers[0].Meta["affected_recipients"], r.Blockers[1].Meta["affected_recipients"]; sms != 1 || subject != 2 {
+		t.Errorf("got %v and %v affected recipients, want 1 and 2", sms, subject)
+	}
+	if r := c.check("Merhaba {{last_name}}", "Merhaba"); len(r.Blockers) > 0 {
+		t.Errorf("got blockers %q for a text that is never empty", blockers(r))
+	}
 }
 
 // A refreshed audience can have longer names, but the text still fits the rule.

@@ -1,6 +1,7 @@
 package content
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -60,6 +61,28 @@ func TestRender(t *testing.T) {
 	}
 	if !strings.HasPrefix(email.Body, "<!DOCTYPE html>") || !strings.Contains(email.Body, `<meta charset="utf-8">`) {
 		t.Errorf("got body %q, want a complete HTML page", email.Body)
+	}
+}
+
+// The provider refuses requests over 64 KB. Escaping makes a character longer,
+// first in HTML and then in JSON, so the limit in characters must leave room.
+func TestLongestEmailFitsIntoARequest(t *testing.T) {
+	fields := Fields(Email, Message{})
+	subject, body := fields[0], fields[1]
+	characters := []string{"\n", "\t", "ş", "🎉", "\u2028"}
+	for c := ' '; c <= '~'; c++ {
+		characters = append(characters, string(c))
+	}
+	for _, c := range characters {
+		m := Render(Email, Message{Subject: strings.Repeat(c, subject.Limit), Body: strings.Repeat(c, body.Limit)}, Customer{})
+		request, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 1 KB is more than enough for the address and the ID of the campaign.
+		if len(request) > 63<<10 {
+			t.Errorf("%d times %q needs %d bytes", body.Limit, c, len(request))
+		}
 	}
 }
 
