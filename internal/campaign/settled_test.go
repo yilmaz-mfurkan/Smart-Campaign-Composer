@@ -222,6 +222,14 @@ func TestManualRuleReplacesSelections(t *testing.T) {
 	c := newConversation(t)
 	c.answer(submitRule("round-1", `{"question":"offer","text":"olsun"},`+without, segmentOf(conditions(inAnkara))))
 	c.wantRule(c.receive("round-2", output(conditions(cart90), noOffer, women), false), segment.Segment, conditions(inAnkara))
+
+	// The next analysis must not be told the selections the rule replaced.
+	c = afterFirstRound(t)
+	c.receive("round-2", output(istanbul, noOffer, women, spentQuestion), false)
+	c.answer(submitRule("round-2", ``, segmentOf(conditions(inAnkara))))
+	if in := c.AnalysisInput(c.brief); in.Settled != nil {
+		t.Errorf("got settled conditions %s", in.Settled)
+	}
 }
 
 func TestNextAnalysisKnowsWhatIsSettled(t *testing.T) {
