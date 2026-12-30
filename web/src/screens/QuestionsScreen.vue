@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Act, Assumption, Campaign, Clarification, Question } from '../api/types'
+import { ApiError } from '../api/error'
+import type { Act, Assumption, Campaign, Clarification, Problem, Question, Rule } from '../api/types'
 import AnswerCard from '../components/AnswerCard.vue'
 import AppIcon from '../components/AppIcon.vue'
+import AudienceDialog from '../components/AudienceDialog.vue'
 import BriefDialog from '../components/BriefDialog.vue'
 import MainButton from '../components/MainButton.vue'
 import NoticeBox from '../components/NoticeBox.vue'
@@ -17,33 +19,41 @@ import { count, join, number, time } from '../wording/format'
 import { CHANNEL, channelWord, languageName, toneName } from '../wording/names'
 import { errorText, type ErrorText } from '../wording/problems'
 import { optionText, questionText } from '../wording/questions'
-import { assumptionText, conditionsText } from '../wording/rule'
+import { assumptionText, conditionsText, ruleText } from '../wording/rule'
 
 const props = defineProps<{ campaign: Campaign; clarification: Clarification; act: Act }>()
 const emit = defineEmits<{ reuse: [] }>()
 
-const c = computed(() => props.clarification)
+/** An audience of the marketer replaces the questions about the audience. */
+const ownRule = ref<Rule | null>(null)
+const c = computed<Clarification>(() =>
+  ownRule.value ? { ...props.clarification, questions: props.clarification.questions.filter((q) => q.kind !== 'audience') } : props.clarification,
+)
 const selection = ref<Selection>({})
 /** An own text that was never sent because the questions changed. */
 const unsent = ref<string[]>([])
 const sent = ref(false)
+/** Open with what the server found in the rule, if it was sent before. */
+const editor = ref<{ found: Problem[] } | null>(null)
 const busy = ref(false)
 const error = ref<ErrorText | null>(null)
 
 // Selections belong to one round. Its ID decides, because q1 can exist in every round.
 watch(
-  () => c.value.id,
+  () => props.clarification.id,
   (_, before) => {
     unsent.value =
       before && !sent.value ? Object.values(selection.value).flatMap((s) => (isOwnText(s) && s.text.trim() ? [s.text] : [])) : []
-    selection.value = initialSelection(c.value)
+    ownRule.value = null
+    editor.value = null
+    selection.value = initialSelection(props.clarification)
     sent.value = false
     error.value = null
   },
   { immediate: true },
 )
 
-const single = computed(() => c.value.questions.length === 1)
+const single = computed(() => !ownRule.value && c.value.questions.length === 1)
 const confirms = computed(() => c.value.questions.some((q) => q.code === 'confirm_understanding'))
 const assumed = (list: Assumption[] | null | undefined) => (list?.length ? join(list.map(assumptionText)) : undefined)
 
@@ -56,6 +66,7 @@ function optionCount(q: Question, option: string): string | undefined {
 }
 
 const countLine = computed(() => {
+  if (ownRule.value) return 'Your audience is counted when you continue.'
   const audience = audienceQuestions(c.value)
   const counts = c.value.counts
   if (audience.length === 0 || !counts) return ''
@@ -96,10 +107,12 @@ async function send() {
   // Set before the answer, because the next round can arrive first.
   sent.value = true
   try {
-    await props.act({ type: 'answer', submission: answersOf(c.value, selection.value) })
+    await props.act({ type: 'answer', submission: { ...answersOf(c.value, selection.value), ...(ownRule.value && { rule: ownRule.value }) } })
   } catch (e) {
     sent.value = false
     error.value = errorText(e)
+    const found = e instanceof ApiError ? e.problems.filter((p) => /^(conditions|audience_scope|rule)/.test(p.field ?? '')) : []
+    if (ownRule.value && found.length > 0) editor.value = { found }
   } finally {
     busy.value = false
   }
@@ -118,6 +131,25 @@ const understood = computed(() => {
   ]
 })
 
+/** Opens with what is certain. It is a segment without conditions if nothing is. */
+const startRule = computed<Rule>(() => ownRule.value ?? { scope: 'SEGMENT', conditions: props.clarification.conditions })
+const asksAudience = computed(() => props.clarification.questions.some((q) => q.kind === 'audience'))
+async function useRule(rule: Rule) {
+  ownRule.value = rule
+  error.value = null
+}
+/** The button that had the focus is gone, so the focus moves to what replaced it. */
+async function settled(id: string) {
+  editor.value = null
+  await nextTick()
+  document.getElementById(id)?.focus()
+}
+function answerInstead() {
+  if (busy.value) return
+  ownRule.value = null
+  void settled('set-audience')
+}
+
 const viewingBrief = ref(false)
 </script>
 
@@ -131,12 +163,25 @@ const viewingBrief = ref(false)
 
     <section class="ask">
       <template v-if="!single">
-        <h1 tabindex="-1">A few questions about your campaign</h1>
-        <p class="about">Your answers decide who receives it and what it offers.</p>
+        <h1 tabindex="-1">{{ ownRule ? 'Your audience is set' : 'A few questions about your campaign' }}</h1>
+        <p class="about">{{ !ownRule ? 'Your answers decide who receives it and what it offers.' : c.questions.length > 0 ? 'Answer the rest to continue.' : 'Nothing else is open.' }}</p>
       </template>
       <NoticeBox v-for="text in unsent" :key="text" class="gap" kind="neutral" title="The questions changed before your answer was sent">
         <p class="written">“{{ text }}”</p>
       </NoticeBox>
+
+      <div v-if="ownRule" id="own-rule" class="own-rule" tabindex="-1">
+        <div>
+          <b>Your audience</b>
+          <p><SentenceText :parts="ruleText(ownRule)" /></p>
+        </div>
+        <span class="row wrap">
+          <button type="button" class="button" :aria-disabled="busy || undefined" @click="busy || (editor = { found: [] })">Change</button>
+          <button type="button" class="button quiet" :aria-disabled="busy || undefined" @click="answerInstead">
+            {{ asksAudience ? 'Answer the questions instead' : 'Remove' }}
+          </button>
+        </span>
+      </div>
 
       <fieldset v-for="(q, i) in c.questions" :id="`q-${q.id}`" :key="`${c.id} ${q.id}`" :aria-describedby="`about-${q.id}`">
         <legend>
@@ -144,7 +189,7 @@ const viewingBrief = ref(false)
         </legend>
         <p v-if="questionText(q).about" :id="`about-${q.id}`" class="about written">{{ questionText(q).about }}</p>
         <p v-if="i === 0 && isLastRound(c)" class="about">This is the last round, so please choose one of the answers.</p>
-        <p v-if="i === 0 && c.conditions.length > 0 && !confirms" class="clear">
+        <p v-if="i === 0 && c.conditions.length > 0 && !confirms && !ownRule" class="clear">
           <b>Already clear</b> <SentenceText :parts="conditionsText(c.conditions)" />
           <span v-if="assumed(c.assumptions)" class="assumption"><AppIcon name="info" />Assumes {{ assumed(c.assumptions) }}</span>
         </p>
@@ -208,7 +253,12 @@ const viewingBrief = ref(false)
 
       <NoticeBox v-if="error" class="gap" kind="problem" role="alert" :title="error.title" :detail="error.detail" />
       <div class="foot">
-        <button type="button" class="button" @click="viewingBrief = true"><AppIcon name="note" />View brief</button>
+        <span class="row wrap">
+          <button type="button" class="button" @click="viewingBrief = true"><AppIcon name="note" />View brief</button>
+          <button v-if="!ownRule" id="set-audience" type="button" class="button" :aria-disabled="busy || undefined" @click="busy || (editor = { found: [] })">
+            <AppIcon name="people" />Set the audience myself
+          </button>
+        </span>
         <div class="go">
           <span v-if="reason" id="reason">{{ reason }}</span>
           <MainButton :unavailable="reason !== ''" reason="reason" :busy @press="send" @explain="explain">
@@ -218,6 +268,19 @@ const viewingBrief = ref(false)
       </div>
       <p class="counts" role="status">{{ countLine }}</p>
     </section>
+    <AudienceDialog
+      v-if="editor"
+      title="Set the audience"
+      :note="asksAudience ? 'Replaces the audience questions of this page.' : 'Replaces the audience from your brief.'"
+      button="Use this audience"
+      busy-text="Use this audience"
+      :rule="startRule"
+      :assumptions="ownRule ? [] : (clarification.assumptions ?? [])"
+      :found="editor.found"
+      :save="useRule"
+      @close="editor = null"
+      @saved="settled('own-rule')"
+    />
     <BriefDialog v-if="viewingBrief" :brief="campaign.brief" @close="viewingBrief = false" @reuse="emit('reuse')" />
   </div>
 </template>
@@ -273,6 +336,18 @@ h1 ~ fieldset {
 }
 .gap {
   margin-top: 18px;
+}
+.own-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  margin-top: 22px;
+  padding: 14px 18px;
+  border: 1px solid var(--primary);
+  border-radius: 14px;
+  background: var(--selected);
 }
 .clear {
   margin-top: 14px;
@@ -351,6 +426,8 @@ h1 ~ fieldset {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
   gap: 12px;
 }
 #reason {

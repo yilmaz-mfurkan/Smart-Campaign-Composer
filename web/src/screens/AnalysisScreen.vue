@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import type { Act, Campaign } from '../api/types'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import type { Act, Campaign, Intent, Rule } from '../api/types'
 import AppIcon from '../components/AppIcon.vue'
 import MainButton from '../components/MainButton.vue'
+import ManualSetup from '../components/ManualSetup.vue'
 import NoticeBox from '../components/NoticeBox.vue'
 import RailButton from '../components/RailButton.vue'
 import { analysisErrorText, errorText, type ErrorText } from '../wording/problems'
@@ -25,14 +26,31 @@ async function retry() {
     busy.value = false
   }
 }
+
+/* --- without the AI --- */
+const manual = ref<{ version: number } | null>(null)
+const showing = ref(false)
+const heading = useTemplateRef<HTMLElement>('heading')
+async function show(on: boolean) {
+  manual.value ??= { version: props.campaign.version }
+  showing.value = on // "Back" only hides the form, so nothing typed is lost
+  await nextTick()
+  window.scrollTo(0, 0)
+  heading.value?.focus({ preventScroll: true })
+}
+const setUp = (rule: Rule, intent: Intent) => props.act({ type: 'edit', version: manual.value!.version, rule, intent })
 </script>
 
 <template>
   <div class="frame">
     <div class="crumb"><RailButton /><AppIcon name="note" />New campaign</div>
     <section>
-      <template v-if="failure">
-        <h1 tabindex="-1">{{ failure.title }}</h1>
+      <template v-if="failure && showing">
+        <h1 ref="heading" tabindex="-1">Set up your campaign</h1>
+        <p class="muted">No message is written yet. You can write each one yourself or with AI in the next step.</p>
+      </template>
+      <template v-else-if="failure">
+        <h1 ref="heading" tabindex="-1">{{ failure.title }}</h1>
         <p class="muted">{{ failure.detail }}</p>
       </template>
       <template v-else>
@@ -40,9 +58,13 @@ async function retry() {
         <p class="muted">You can leave this page and come back. Reading continues.</p>
       </template>
       <blockquote class="written">{{ campaign.brief }}</blockquote>
-      <NoticeBox v-if="error" kind="problem" role="alert" :title="error.title" :detail="error.detail" />
-      <div v-if="failure" class="row wrap buttons">
-        <button type="button" class="button" @click="emit('reuse')">Start a new campaign with this brief</button>
+      <NoticeBox v-if="error && !showing" kind="problem" role="alert" :title="error.title" :detail="error.detail" />
+      <ManualSetup v-if="failure && manual" v-show="showing" :save="setUp" @back="show(false)" />
+      <div v-if="failure && !showing" class="row wrap buttons">
+        <span class="row wrap">
+          <button type="button" class="button" :aria-disabled="busy || undefined" @click="busy || show(true)">Set up manually</button>
+          <button type="button" class="button quiet" @click="emit('reuse')">Start a new campaign with this brief</button>
+        </span>
         <MainButton icon="redo" :busy @press="retry">{{ busy ? 'Starting…' : 'Try again' }}</MainButton>
       </div>
     </section>

@@ -95,3 +95,20 @@ test('not confirmed has its own number and is not called failed', async () => {
   expect(number('Failed')).toBe('0')
   expect(html).toContain('may have been accepted')
 })
+
+test.each(['review-nobody', 'review-one-channel', 'review-large'])('%s leads to the audience editor from its notice', async (name) => {
+  const html = await render(state(name))
+  expect(html.match(/Edit audience/g)!.length).toBeGreaterThan(1) // in the summary and in the notice
+})
+test('a failed analysis can be continued by hand', async () => {
+  expect(await render(state('analysis-failed'))).toContain('Set up manually')
+})
+test.each(['questions', 'question-last', 'question-offer'])('%s offers to set the audience', async (name) => {
+  expect(await render(state(name))).toContain('Set the audience myself')
+})
+
+test('a campaign set up by hand has no answers and no text', async () => {
+  const html = await render(state('review-manual'))
+  expect(html).toContain('Where does this offer come from?')
+  expect(html).not.toContain('Please check')
+})
