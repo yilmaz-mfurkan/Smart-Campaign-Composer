@@ -252,3 +252,43 @@ func TestZeroRuleIsNotARule(t *testing.T) {
 		t.Error("a rule that was never validated counts as unchanged")
 	}
 }
+
+// A text remembers the rule it was written for. The scope must be part of it: the
+// conditions of a rule for all customers are [], and reading that with another
+// scope is either an error or everybody.
+func TestRuleSurvivesStorage(t *testing.T) {
+	everybody, err := Parse(AllCustomers, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	some, err := ParseSegment([]byte(`[{"type":"total_spent","min":149.90},{"type":"city","in":["izmir","Ankara"]}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []Rule{everybody, some} {
+		data, err := r.JSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ParseJSON(data); err != nil || !got.Equal(r) {
+			t.Errorf("%s: got %+v, error %v, want %+v", data, got, err, r)
+		}
+	}
+
+	if data, err := (Rule{}).JSON(); err == nil {
+		t.Errorf("a rule that was never validated is stored as %s", data)
+	}
+	for _, data := range []string{
+		``, `null`, `{}`, `[]`,
+		`[{"type":"city","in":["Ankara"]}]`, // without a scope
+		`{"conditions":[]}`,
+		`{"scope":"SEGMENT","conditions":[]}`,
+		`{"scope":"SEGMENT"}`,
+		`{"scope":"ALL_CUSTOMERS","conditions":[{"type":"city","in":["Ankara"]}]}`,
+		`{"scope":"ALL_CUSTOMERS","conditions":[],"x":1}`,
+	} {
+		if r, err := ParseJSON([]byte(data)); err == nil || r.Equal(r) {
+			t.Errorf("%s: got rule %+v, error %v, want an error", data, r, err)
+		}
+	}
+}

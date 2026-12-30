@@ -269,3 +269,29 @@ func (r Rule) ConditionsJSON() ([]byte, error) {
 	}
 	return json.Marshal(list)
 }
+
+// ruleJSON is a complete rule. A campaign has a column for the scope, but a text
+// that remembers its rule has only one for everything.
+type ruleJSON struct {
+	Scope      string         `json:"scope"`
+	Conditions jsontext.Value `json:"conditions"`
+}
+
+// JSON returns the complete rule with its scope, for ParseJSON.
+func (r Rule) JSON() ([]byte, error) {
+	conditions, err := r.ConditionsJSON()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(ruleJSON{r.scope, conditions})
+}
+
+// ParseJSON reads a rule that JSON returned. It is only for our own data and never
+// for the LLM, because the result can be a rule for all customers.
+func ParseJSON(data []byte) (Rule, error) {
+	var in ruleJSON
+	if err := json.Unmarshal(data, &in, json.RejectUnknownMembers(true)); err != nil {
+		return Rule{}, InvalidRule{{Code: codeInvalidJSON, Field: "rule"}}
+	}
+	return Parse(in.Scope, in.Conditions)
+}

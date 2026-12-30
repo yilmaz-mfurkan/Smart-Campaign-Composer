@@ -368,7 +368,7 @@ In a text, every percentage must be clear and equal to the offer. After the one 
 
 Content remembers the rule and intent it was written for, and is stale while the current ones have other values. Order, spelling, spaces and the evidence do not matter, and restoring the old values makes the text current again. The marketer chooses to undo the change, regenerate, or keep the message. A manual edit alone does not make stale text current.
 
-Planned with the generation of content: a generation keeps the rule and intent from its start and stores them in the same update as its text, only if its `generation_id` is still current.
+Planned with the generation of content: a generation keeps the rule and intent from its start and stores them, the rule together with its scope, in the same update as its text, only if its `generation_id` is still current.
 
 Changing `channels` does not make content stale. A disabled channel keeps its text, makes no LLM calls and does not block approval.
 
@@ -743,7 +743,7 @@ erDiagram
         text subject
         text body
         uuid current_generation_id
-        jsonb based_on_rule
+        jsonb based_on_rule "scope and conditions"
         jsonb based_on_intent
         jsonb last_error
     }
