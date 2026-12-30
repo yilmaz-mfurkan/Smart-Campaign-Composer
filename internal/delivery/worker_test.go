@@ -153,6 +153,36 @@ func TestDeliver(t *testing.T) {
 	}
 }
 
+// These answers do not say whether the message was accepted. Both cases look the same
+// to the worker, and only one of them was.
+func TestAmbiguousStatuses(t *testing.T) {
+	for _, status := range []string{"500", "502", "504"} {
+		for _, accepted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s accepted %v", status, accepted), func(t *testing.T) {
+				w := newTestWorker(t)
+				id := w.add(1, "sms")
+				when := "before"
+				if accepted {
+					when = "after"
+				}
+				w.script(`{"` + when + `":{"fault":"` + status + `"}}`)
+				w.deliver(1)
+				w.wantMessage(id, "pending", "")
+				w.wantAttempts(id, "ambiguous")
+				w.wantAtProvider(id, 1, accepted)
+				var ambiguous bool
+				w.scan(`SELECT has_ambiguous_attempt FROM messages`, nil, &ambiguous)
+				if !ambiguous {
+					t.Error("the message is not marked as ambiguous")
+				}
+				w.deliver(1)
+				w.wantMessage(id, "sent", "")
+				w.wantAtProvider(id, 2, true)
+			})
+		}
+	}
+}
+
 func TestDeliverReportsToTheLimiter(t *testing.T) {
 	w := newTestWorker(t)
 	w.add(1, "sms")

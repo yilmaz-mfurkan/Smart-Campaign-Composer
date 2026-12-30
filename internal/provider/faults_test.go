@@ -69,6 +69,37 @@ func TestDroppedConnection(t *testing.T) {
 	})
 }
 
+// The client must see exactly the status that was asked for. A 502 that arrives as a
+// 503 would tell it that nothing was accepted.
+func TestStatusFaults(t *testing.T) {
+	tests := []struct {
+		when     string
+		faults   []string
+		step     func(fault string) step
+		accepted int
+		next     int
+	}{
+		{"before acceptance", faultsBefore, func(f string) step { return step{Before: phase{Fault: f}} }, 0, http.StatusAccepted},
+		{"after acceptance", faultsAfter, func(f string) step { return step{After: phase{Fault: f}} }, 1, http.StatusOK},
+	}
+	for _, tt := range tests {
+		for _, fault := range tt.faults {
+			status, err := strconv.Atoi(fault)
+			if err != nil {
+				continue // no fault, or a dropped connection
+			}
+			t.Run(fault+" "+tt.when, func(t *testing.T) {
+				p := newTestProvider(t)
+				p.scripts.set(sms("").To, []step{tt.step(fault)})
+				p.wantStatuses("key-1", status)
+				p.wantAcceptances("key-1", tt.accepted)
+				p.wantStatuses("key-1", tt.next)
+				p.wantAcceptances("key-1", 1)
+			})
+		}
+	}
+}
+
 // Without this, a second attempt would always succeed, and the application could
 // never be tested against several lost responses in a row.
 func TestFaultsAlsoHitReplays(t *testing.T) {

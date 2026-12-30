@@ -6,6 +6,7 @@ import (
 	"go/build"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -188,6 +189,47 @@ func TestSameKeyWithTwoPayloadsAtTheSameTime(t *testing.T) {
 }
 
 // Keys held in memory would be lost here, and the message accepted again.
+// The key belongs to the whole payload. The application must hear about it if any part
+// of a message changes between two attempts. New fields are covered automatically.
+func TestEveryFieldBelongsToTheKey(t *testing.T) {
+	p := newTestProvider(t)
+	original := message{CampaignID: "campaign-1", Channel: "email", To: "a@example.com", Subject: "subject", Body: "hello"}
+	want := func(m message, want result) {
+		t.Helper()
+		got, _, err := accept(context.Background(), p.db, "key-1", m)
+		if err != nil || got != want {
+			t.Errorf("%+v: got result %d, error %v, want %d", m, got, err, want)
+		}
+	}
+	want(original, accepted)
+	for i := range reflect.TypeFor[message]().NumField() {
+		changed := original
+		reflect.ValueOf(&changed).Elem().Field(i).SetString("changed")
+		want(changed, conflict)
+	}
+	want(original, replayed)
+	p.wantAcceptances("key-1", 1)
+}
+
+// If the database does not answer, the message may have been stored. A 503 would
+// promise that it was not.
+func TestStorageFailureIsNotATemporaryError(t *testing.T) {
+	p := newTestProvider(t)
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := p.db.Exec(context.Background(), "ALTER TABLE "+from+" RENAME TO "+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename("accepted_messages", "broken")
+	got := p.send("key-1", sms("hello"))
+	if got.status != http.StatusInternalServerError || got.code != "internal_error" {
+		t.Errorf("got status %d, code %q, want 500, internal_error", got.status, got.code)
+	}
+	rename("broken", "accepted_messages")
+	p.wantStatus(p.send("key-1", sms("hello")), http.StatusAccepted)
+}
+
 func TestKeysSurviveRestart(t *testing.T) {
 	db := testdb.Connect(t, testdb.NewEmpty(t))
 	before := startTestProvider(t, db)
