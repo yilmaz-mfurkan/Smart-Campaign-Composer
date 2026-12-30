@@ -22,6 +22,15 @@ type Dialog struct {
 	Current   *Clarification `json:"current,omitzero"` // waits for an answer
 	History   []Round        `json:"history,omitzero"` // only ever grows
 	Decisions Decisions      `json:"decisions,omitzero"`
+	Result    *Result        `json:"result,omitzero"`
+}
+
+// Result is what the review needs to know about where the values came from. Later edits do not touch it, so the review
+// can still say which values nobody wrote, also after an undo.
+type Result struct {
+	OfferPercent int                  `json:"offer_percent"`
+	Evidence     *Evidence            `json:"evidence"` // null: the offer was a decision, or there is none
+	Assumptions  []segment.Assumption `json:"assumptions"`
 }
 
 // Round is one set of questions with its answers, exactly as they were.
@@ -50,9 +59,11 @@ type Decisions struct {
 type Clarification struct {
 	// ID is the ID of the analysis. A round number would not be enough, because an
 	// analysis that is repeated has the same one.
-	ID         string         `json:"id"`
-	Round      int            `json:"round"`
-	Conditions jsontext.Value `json:"conditions"`
+	ID    string `json:"id"`
+	Round int    `json:"round"`
+	// OwnTextAllowed is false in the last round. An own text needs another analysis.
+	OwnTextAllowed bool           `json:"own_text_allowed"`
+	Conditions     jsontext.Value `json:"conditions"`
 	// Assumptions are the values in Conditions that the marketer never wrote. Those
 	// of an option are with the option.
 	Assumptions []segment.Assumption `json:"assumptions"`
@@ -60,6 +71,7 @@ type Clarification struct {
 	Intent      jsontext.Value       `json:"intent"`
 	Offer       llm.Offer            `json:"offer"`
 	Questions   []Question           `json:"questions"`
+	Counts      *Counts              `json:"counts"` // null without a question about the audience
 }
 
 // Question is a question to the marketer. Those of the LLM have a text, and those
@@ -151,16 +163,16 @@ type Evidence struct {
 // ErrStaleAnswers means that the answers are not for the current questions.
 var ErrStaleAnswers = errors.New("the answers are for other questions")
 
-// InvalidAnswers lists everything that is wrong with a submission.
-type InvalidAnswers []content.Problem
+// InvalidInput lists everything that is wrong with what a marketer sent.
+type InvalidInput []content.Problem
 
 // Error contains no values, because it may be logged.
-func (e InvalidAnswers) Error() string {
+func (e InvalidInput) Error() string {
 	var problems []string
 	for _, p := range e {
 		problems = append(problems, p.Code+" in "+p.Field)
 	}
-	return "invalid answers: " + strings.Join(problems, ", ")
+	return "invalid input: " + strings.Join(problems, ", ")
 }
 
 // maxRounds is how often a brief is analyzed. In the last round, the marketer can
@@ -173,7 +185,7 @@ const (
 // ParseSubmission reads the answers of the marketer.
 func ParseSubmission(data []byte) (s Submission, err error) {
 	if err := json.Unmarshal(data, &s, json.RejectUnknownMembers(true)); err != nil {
-		return Submission{}, InvalidAnswers{{Code: "invalid_json", Field: "answers"}}
+		return Submission{}, InvalidInput{{Code: "invalid_json", Field: "answers"}}
 	}
 	return s, nil
 }
@@ -195,7 +207,7 @@ func (d *Dialog) Receive(brief, analysisID string, a llm.Analysis, confirm bool)
 		}
 	}
 	c := Clarification{
-		ID: analysisID, Round: len(d.History) + 1,
+		ID: analysisID, Round: len(d.History) + 1, OwnTextAllowed: len(d.History)+1 < maxRounds,
 		Conditions: a.Conditions, Channels: a.Channels, Intent: intent, Offer: a.Offer,
 	}
 	everyone := d.Decisions.EveryCustomer && changed == nil && len(a.Questions) == 0
@@ -371,7 +383,7 @@ func (q Question) option(id string) Option {
 
 // check returns the answers by question. Every question needs exactly one, except
 // those about the audience if the marketer wrote the rule.
-func (c Clarification) check(s Submission) (answers map[string]Answer, invalid InvalidAnswers) {
+func (c Clarification) check(s Submission) (answers map[string]Answer, invalid InvalidInput) {
 	report := func(code, field string, meta map[string]any) {
 		invalid = append(invalid, content.Problem{Code: code, Field: field, Meta: meta})
 	}
@@ -404,7 +416,7 @@ func (c Clarification) check(s Submission) (answers map[string]Answer, invalid I
 			report("too_long", q.ID, map[string]any{"limit": maxOwnText})
 		case strings.ContainsFunc(a.Text, func(r rune) bool { return unicode.IsControl(r) && !unicode.IsSpace(r) }):
 			report("control_character", q.ID, nil)
-		case c.Round >= maxRounds:
+		case !c.OwnTextAllowed:
 			report("last_round", q.ID, map[string]any{"limit": maxRounds})
 		}
 	}

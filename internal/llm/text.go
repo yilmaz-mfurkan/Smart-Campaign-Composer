@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"encoding/json/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,39 +13,9 @@ import (
 // ParseText reads the complete output of a content call. Whether the text may be
 // used is decided by the rules of the content package.
 func ParseText(channel string, data []byte) (content.Message, error) {
-	var sms struct {
-		Body *string `json:"body"`
-	}
-	var email struct {
-		Subject *string `json:"subject"`
-		Body    *string `json:"body"`
-	}
-	var into any = &sms
-	if channel == content.Email {
-		into = &email
-	}
-	if err := json.Unmarshal(data, into, json.RejectUnknownMembers(true)); err != nil {
-		return content.Message{}, InvalidOutput{{Code: "invalid_json", Field: "text"}}
-	}
-
-	var m content.Message
-	var p problems
-	body := sms.Body
-	if channel == content.Email {
-		body = email.Body
-		if email.Subject == nil {
-			p.add("missing_value", "subject", nil)
-		} else {
-			m.Subject = *email.Subject
-		}
-	}
-	if body == nil {
-		p.add("missing_value", "body", nil)
-	} else {
-		m.Body = *body
-	}
-	if len(p.list) > 0 {
-		return content.Message{}, p.list
+	m, problems := content.ParseMessage(channel, data)
+	if len(problems) > 0 {
+		return content.Message{}, InvalidOutput(problems)
 	}
 	return m, nil
 }

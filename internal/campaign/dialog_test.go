@@ -275,9 +275,9 @@ func TestInvalidAnswers(t *testing.T) {
 	} {
 		c := newConversation(t)
 		r, err := c.try(tt.data)
-		var invalid InvalidAnswers
-		if !errors.As(err, &invalid) || err.Error() != "invalid answers: "+tt.want || r != nil {
-			t.Errorf("%s:\ngot  %v, %+v\nwant invalid answers: %s", name, err, r, tt.want)
+		var invalid InvalidInput
+		if !errors.As(err, &invalid) || err.Error() != "invalid input: "+tt.want || r != nil {
+			t.Errorf("%s:\ngot  %v, %+v\nwant invalid input: %s", name, err, r, tt.want)
 		}
 	}
 }
@@ -314,8 +314,8 @@ func TestManualRule(t *testing.T) {
 		"invalid condition":         {rest, segmentOf(`[{"type":"city","in":["Paris"]}]`), "unknown_city in conditions[0].in[0]"},
 	} {
 		c := newConversation(t)
-		if r, err := c.try(submitRule("round-1", tt.answers, tt.rule)); err == nil || err.Error() != "invalid answers: "+tt.want {
-			t.Errorf("%s:\ngot  %v, %+v\nwant invalid answers: %s", name, err, r, tt.want)
+		if r, err := c.try(submitRule("round-1", tt.answers, tt.rule)); err == nil || err.Error() != "invalid input: "+tt.want {
+			t.Errorf("%s:\ngot  %v, %+v\nwant invalid input: %s", name, err, r, tt.want)
 		}
 	}
 }
@@ -463,7 +463,7 @@ func TestLastRoundTakesNoOwnText(t *testing.T) {
 	c.receive("round-2", output(istanbul, noOffer, `[]`, cartQuestion), false)
 	c.answer(submit("round-2", text))
 	c.receive("round-3", output(istanbul, noOffer, `[]`, cartQuestion), false)
-	if _, err := c.try(submit("round-3", text)); err == nil || err.Error() != "invalid answers: last_round in q1" {
+	if _, err := c.try(submit("round-3", text)); err == nil || err.Error() != "invalid input: last_round in q1" {
 		t.Errorf("fourth analysis: got error %v", err)
 	}
 	if r := c.answer(submitRule("round-3", ``, segmentOf(istanbul))); r == nil {

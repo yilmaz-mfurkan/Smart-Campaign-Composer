@@ -1,0 +1,1016 @@
+openapi: 3.1.0
+info:
+  title: Smart Campaign Composer API
+  version: 0.1.0
+  description: |
+    Draft. The parts with `x-may-change` can still change when that checkpoint is
+    built: `5c` is the generation of content, `5d` is the live text. Everything else
+    changes only together with this file.
+
+    No code compares the responses with this file automatically.
+
+    **Order of states.** Compare `version`, then `read_at`, and ignore the older state.
+    `version` rises only with changes a person requests. Results that arrive in the
+    background change the campaign without raising it.
+
+    **Conflicts.** Every change carries the `version` that was on the screen. An outdated
+    one returns `409` with the current campaign, and nothing is changed. Never send the
+    change again automatically.
+
+    **Lists** are never `null`. New `code` values can appear, so show a general text for
+    an unknown one.
+
+    **Times** are ISO 8601 in UTC.
+servers:
+  - url: /api
+    description: The proxy removes `/api`. The API itself serves the paths without it.
+
+paths:
+  /config:
+    get:
+      operationId: getConfig
+      summary: What the UI needs to know before the first campaign
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Config' }
+
+  /campaigns:
+    get:
+      operationId: listCampaigns
+      summary: All campaigns, the newest first
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CampaignListItem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: createCampaign
+      summary: Store a brief and start its analysis
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [brief]
+              properties:
+                brief: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        '202': { $ref: '#/components/responses/Started' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /campaigns/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CampaignID'
+    get:
+      operationId: getCampaign
+      summary: The whole campaign
+      responses:
+        '200': { $ref: '#/components/responses/Campaign' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    patch:
+      operationId: editCampaign
+      summary: Change the rule, the intent, the channels or a text
+      description: |
+        Only in `review`, and in `analysis_failed` to continue without the AI. There, `rule`
+        and `intent` are both required, and both channels are selected if `channels` is
+        missing. No text is generated, because nobody asked for it.
+
+        A field that is missing stays as it is. One invalid field rejects the whole edit. An
+        undo is an edit with the earlier values.
+
+        A text that breaks a content rule is stored and appears as a blocker. A text cannot be
+        edited while its channel is `generating` (`409 generation_in_progress`).
+
+        Switching a channel off cancels its generation. Switching it on never starts one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Campaign' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /campaigns/{id}/analyze:
+    parameters:
+      - $ref: '#/components/parameters/CampaignID'
+    post:
+      operationId: retryAnalysis
+      summary: Analyze again after a failure
+      description: Only in `analysis_failed`. Earlier answers are kept.
+      requestBody: { $ref: '#/components/requestBodies/Version' }
+      responses:
+        '202': { $ref: '#/components/responses/Started' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /campaigns/{id}/answers:
+    parameters:
+      - $ref: '#/components/parameters/CampaignID'
+    post:
+      operationId: answerQuestions
+      summary: Answer all current questions
+      description: |
+        Only in `needs_input`. The result is `review`, or `analyzing` if one answer is an own
+        text. One missing or invalid answer rejects all of them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnswersRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/Started' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /campaigns/{id}/content/{channel}:
+    parameters:
+      - $ref: '#/components/parameters/CampaignID'
+      - $ref: '#/components/parameters/Channel'
+    post:
+      operationId: generateContent
+      x-may-change: 5c
+      summary: Write or shorten the text of one channel
+      description: |
+        Only in `review` and for a selected channel (`409 channel_not_selected`). An earlier
+        generation of the same channel is cancelled. The earlier text stays until the new one
+        is complete.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { $ref: '#/components/schemas/Version' }
+                shorten:
+                  type: boolean
+                  default: false
+                  description: Shorten the current text instead of writing a new one. Needs a text.
+      responses:
+        '202': { $ref: '#/components/responses/Started' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /campaigns/{id}/content/{channel}/keep:
+    parameters:
+      - $ref: '#/components/parameters/CampaignID'
+      - $ref: '#/components/parameters/Channel'
+    post:
+      operationId: keepContent
+      x-may-change: 5c
+      summary: Keep a stale text for the current rule and intent
+      requestBody: { $ref: '#/components/requestBodies/Version' }
+      responses:
+        '200': { $ref: '#/components/responses/Campaign' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /campaigns/{id}/snapshot:
+    parameters:
+      - $ref: '#/components/parameters/CampaignID'
+    post:
+      operationId: refreshSnapshot
+      summary: Count the audience again
+      description: Only in `review`. `snapshot.change` then says what is different.
+      requestBody: { $ref: '#/components/requestBodies/Version' }
+      responses:
+        '200': { $ref: '#/components/responses/Campaign' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /campaigns/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/CampaignID'
+    post:
+      operationId: approveCampaign
+      summary: Create the messages and start sending
+      description: |
+        The request contains everything that was on the screen, and all of it is compared with
+        the stored campaign.
+
+        Sending the same request again is safe: it returns `200` and creates nothing. A
+        different one after the approval returns `409 already_approved`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Campaign' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /campaigns/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/CampaignID'
+    get:
+      operationId: watchCampaign
+      summary: Live updates as Server-Sent Events
+      description: |
+        Every event has a name and one line of JSON as `data`:
+
+        | `event` | `data` | Sent |
+        |---|---|---|
+        | `state` | `Campaign` | First after every connect, and on every change |
+        | `delivery` | `DeliveryEvent` | While sending, at most once per second, when changed |
+        | `content_delta` | `ContentDelta` | Planned for 5d. Until then it is never sent |
+
+        A line that starts with `:` only keeps the connection open.
+
+        A lost connection loses nothing, because the next one starts with `state`. The server
+        ends the stream after the `state` with the status `completed`. Close the connection
+        then, because `EventSource` would connect again forever. The server also ends it at a
+        shutdown and for a client that is too slow. In those cases, connect again.
+      responses:
+        '200':
+          description: The stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+components:
+  parameters:
+    CampaignID:
+      name: id
+      in: path
+      required: true
+      description: Anything that is no known campaign returns `404`.
+      schema: { type: string, format: uuid }
+    Channel:
+      name: channel
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Channel' }
+
+  requestBodies:
+    Version:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [version]
+            properties:
+              version: { $ref: '#/components/schemas/Version' }
+
+  responses:
+    Campaign:
+      description: The campaign after the request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Campaign' }
+    Started:
+      description: Accepted. Work of the AI runs in the background, and its result arrives as an event.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Campaign' }
+    BadRequest:
+      description: '`invalid_json`: not JSON, an unknown field, a wrong type or too large'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: '`not_found`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: |
+        The screen is out of date, or the campaign is busy. Always with the current `campaign`.
+
+        | Code | Meaning |
+        |---|---|
+        | `version_conflict` | The campaign has another version |
+        | `stale_answers` | The answers are for other questions |
+        | `wrong_status` | Not possible in the current status |
+        | `campaign_locked` | Approved, so nothing can change |
+        | `already_approved` | Approved with a different request |
+        | `payload_mismatch` | Approval: `field` is not the same as the stored value |
+        | `snapshot_expired` | Approval: count the audience again |
+        | `generation_in_progress` | The text of `field` is being written |
+        | `channel_not_selected` | The channel is switched off |
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Invalid:
+      description: |
+        The request cannot be accepted as it is. `problems` lists everything that is wrong.
+
+        | Code | Meaning |
+        |---|---|
+        | `invalid_input` | `problems` has a code and a field for each |
+        | `approval_blocked` | `problems` contains the blockers. With the current `campaign` |
+        | `acknowledgement_required` | `acknowledged` has not exactly the codes that require it. `meta.required` lists them. With the current `campaign` |
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: '`internal_error`. Nothing was changed, except if the answer was lost after a change'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, examples: [version_conflict] }
+        field: { type: string }
+        meta: { type: object, additionalProperties: true }
+        problems:
+          type: array
+          items: { $ref: '#/components/schemas/Problem' }
+        campaign: { $ref: '#/components/schemas/Campaign' }
+
+    Problem:
+      type: object
+      description: The same form for blockers, warnings, errors of a request and errors of the AI.
+      required: [code]
+      properties:
+        code: { type: string, examples: [content_too_long] }
+        field:
+          type: string
+          description: What it is about, such as `sms.body`, `email`, `audience` or `intent.tone`
+          examples: [sms.body]
+        meta:
+          type: object
+          additionalProperties: true
+          examples: [{ limit: 160, longest: 172, over_by: 12, affected_recipients: 3 }]
+
+    Version:
+      type: integer
+      minimum: 1
+      description: The version that was on the screen
+
+    Channel:
+      type: string
+      enum: [sms, email]
+
+    Config:
+      type: object
+      required: [llm, demo_tools, examples]
+      properties:
+        llm:
+          type: string
+          enum: [mock, claude]
+        demo_tools:
+          type: boolean
+          description: Always `false` until the demo tools are built
+        examples:
+          type: array
+          items:
+            type: object
+            required: [title, brief]
+            properties:
+              title: { type: string }
+              brief: { type: string }
+
+    CampaignStatus:
+      type: string
+      enum: [analyzing, needs_input, analysis_failed, review, sending, completed]
+
+    CampaignListItem:
+      type: object
+      required: [id, title, status, created_at, unknown_count]
+      properties:
+        id: { type: string, format: uuid }
+        title: { $ref: '#/components/schemas/Title' }
+        status: { $ref: '#/components/schemas/CampaignStatus' }
+        created_at: { type: string, format: date-time }
+        unknown_count:
+          type: integer
+          description: Messages that may or may not have been accepted by the provider
+
+    Title:
+      type: string
+      minLength: 1
+      description: |
+        The message goal as soon as the AI understood one, also while questions are open.
+        Before that, the whole brief.
+
+    Campaign:
+      type: object
+      required:
+        - id
+        - version
+        - read_at
+        - status
+        - title
+        - brief
+        - created_at
+        - approved_at
+        - error
+        - clarification
+        - history
+        - rule
+        - intent
+        - offer_evidence
+        - assumptions
+        - unsupported
+        - snapshot
+        - channels
+        - blockers
+        - warnings
+        - lengths
+        - delivery
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        read_at:
+          type: string
+          format: date-time
+          description: |
+            Database time of this state. Always UTC with six decimals, so compare it as text. A
+            JavaScript `Date` would lose the last three.
+          examples: ['2026-12-31T14:03:07.120400Z']
+        status: { $ref: '#/components/schemas/CampaignStatus' }
+        title: { $ref: '#/components/schemas/Title' }
+        brief: { type: string }
+        created_at: { type: string, format: date-time }
+        approved_at: { type: [string, 'null'], format: date-time }
+        error:
+          description: |
+            Why the analysis failed, only in `analysis_failed`. Codes: `llm_error`,
+            `invalid_output`, `timeout`, `interrupted`, `internal_error`.
+          oneOf:
+            - $ref: '#/components/schemas/Problem'
+            - type: 'null'
+        clarification:
+          description: The open questions, only in `needs_input`
+          oneOf:
+            - $ref: '#/components/schemas/Clarification'
+            - type: 'null'
+        history:
+          type: array
+          description: Finished rounds, the oldest first. Later edits never change them.
+          items: { $ref: '#/components/schemas/Round' }
+        rule:
+          description: '`null` until the review'
+          oneOf:
+            - $ref: '#/components/schemas/Rule'
+            - type: 'null'
+        intent:
+          description: '`null` until the review'
+          oneOf:
+            - $ref: '#/components/schemas/Intent'
+            - type: 'null'
+        offer_evidence:
+          description: |
+            Note: where the marketer wrote the offer. `null` without an offer and if a person
+            set or changed it. It is there again after an undo.
+          oneOf:
+            - $ref: '#/components/schemas/Evidence'
+            - type: 'null'
+        assumptions:
+          type: array
+          description: |
+            Note: values of the current `rule` that nobody wrote. One disappears when its
+            value is changed, and is there again after an undo.
+          items: { $ref: '#/components/schemas/Assumption' }
+        unsupported:
+          type: array
+          description: 'Note: criteria of the brief that are not used'
+          items: { type: string }
+        snapshot:
+          description: '`null` until the review'
+          oneOf:
+            - $ref: '#/components/schemas/Snapshot'
+            - type: 'null'
+        channels:
+          type: array
+          description: |
+            Always `sms`, then `email`, also if one is not selected. What was proposed before
+            the review is in `clarification.channels`.
+          minItems: 2
+          maxItems: 2
+          items: { $ref: '#/components/schemas/ChannelState' }
+        blockers:
+          type: array
+          description: |
+            The approval is refused while there are any. Empty outside of `review`.
+
+            Codes: `content_missing`, `content_empty`, `content_too_long`, `unknown_variable`,
+            `control_character`, `subject_not_one_line`, `content_stale`,
+            `generation_in_progress`, `no_channel_selected`, `no_eligible_recipients`,
+            `empty_audience`, `snapshot_expired`.
+          items: { $ref: '#/components/schemas/Problem' }
+        warnings:
+          type: array
+          description: |
+            Codes: `large_audience`, `channel_without_recipients`, `offer_mismatch`,
+            `offer_missing`. Empty outside of `review`.
+          items: { $ref: '#/components/schemas/Warning' }
+        lengths:
+          type: array
+          description: Only for texts of selected channels with recipients
+          items: { $ref: '#/components/schemas/Length' }
+        delivery:
+          type: array
+          description: Empty before the approval. Then one entry for each channel with messages.
+          items: { $ref: '#/components/schemas/ChannelDelivery' }
+
+    Rule:
+      type: object
+      description: |
+        `ALL_CUSTOMERS` has no conditions, and `SEGMENT` has at least one. All conditions must
+        be true. Each type can be used once. A response always contains `conditions`. A request
+        can leave them out for `ALL_CUSTOMERS`.
+      additionalProperties: false
+      required: [scope]
+      properties:
+        scope:
+          type: string
+          enum: [SEGMENT, ALL_CUSTOMERS]
+        conditions:
+          type: array
+          items: { $ref: '#/components/schemas/Condition' }
+
+    Condition:
+      type: object
+      description: |
+        | `type` | Values |
+        |---|---|
+        | `city` | `in` |
+        | `abandoned_cart`, `added_to_cart`, `purchased`, `not_purchased`, `signed_up` | `within_days` |
+        | `total_spent` | `min`, `max` or both, in TL |
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [city, abandoned_cart, added_to_cart, purchased, not_purchased, total_spent, signed_up]
+        in:
+          type: array
+          minItems: 1
+          items: { type: string }
+        within_days: { type: integer, minimum: 1, maximum: 3650 }
+        min: { type: number, minimum: 0, maximum: 10000000, multipleOf: 0.01 }
+        max: { type: number, minimum: 0, maximum: 10000000, multipleOf: 0.01 }
+
+    Intent:
+      type: object
+      additionalProperties: false
+      required: [offer, tone, language, message_goal]
+      properties:
+        offer:
+          type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type: { type: string, enum: [none, percent] }
+            value: { type: integer, minimum: 1, maximum: 100, description: 'Only with `percent`' }
+        tone: { type: string, enum: [friendly, formal, playful, urgent] }
+        language: { type: string, enum: [tr, en] }
+        message_goal: { type: string, minLength: 1, maxLength: 200, description: Without percentages }
+
+    Evidence:
+      type: object
+      required: [quote, source]
+      properties:
+        quote: { type: string }
+        source: { type: string, enum: [brief, answer] }
+
+    Assumption:
+      type: object
+      required: [condition, field, value]
+      properties:
+        condition: { type: string, examples: [abandoned_cart] }
+        field: { type: string, enum: [in, within_days, min, max] }
+        value: { type: [string, number], examples: [30] }
+
+    Snapshot:
+      type: object
+      required: [id, matched, customers, sms, email, counted_at, expires_at, change]
+      properties:
+        id: { type: integer, format: int64 }
+        matched: { type: integer, description: 'Customers who match the rule, before consent' }
+        customers: { type: integer, description: All customers }
+        sms: { type: integer, description: Matched customers who agreed to SMS }
+        email: { type: integer, description: Matched customers who agreed to email }
+        counted_at: { type: string, format: date-time }
+        expires_at:
+          type: string
+          format: date-time
+          description: From this moment on, the campaign cannot be approved before a new count
+        change:
+          description: The difference to the count before, if that one was for the same rule
+          oneOf:
+            - type: object
+              required: [added, removed]
+              properties:
+                added: { type: integer }
+                removed: { type: integer }
+            - type: 'null'
+
+    Message:
+      type: object
+      description: |
+        Text as it is written, with `{{first_name}}`, `{{last_name}}` and `{{city}}`. An email
+        always has both parts, and an SMS never has a `subject`.
+      additionalProperties: false
+      required: [body]
+      properties:
+        subject: { type: string }
+        body: { type: string }
+
+    Messages:
+      type: object
+      additionalProperties: false
+      properties:
+        sms: { $ref: '#/components/schemas/Message' }
+        email: { $ref: '#/components/schemas/Message' }
+
+    ChannelState:
+      type: object
+      x-may-change: 5c
+      required: [channel, selected, status, recipients, message, error, stale, previews, draft]
+      properties:
+        channel: { $ref: '#/components/schemas/Channel' }
+        selected: { type: boolean }
+        status:
+          type: string
+          enum: [empty, generating, ready, incomplete, failed]
+          description: |
+            `incomplete` (interrupted) and `failed` mean that there is no earlier text. With an
+            earlier text, the status is `ready` and `error` is set.
+        recipients:
+          type: integer
+          description: Matched customers who agreed to this channel, also if it is not selected
+        message:
+          description: The stored text. It stays while a new one is written.
+          oneOf:
+            - $ref: '#/components/schemas/Message'
+            - type: 'null'
+        error:
+          description: |
+            Why the last generation failed. Codes: `llm_error`, `invalid_output`, `timeout`,
+            `interrupted`, `internal_error`. For `invalid_output`, `meta.problems` lists what was
+            wrong with the text.
+          oneOf:
+            - $ref: '#/components/schemas/Problem'
+            - type: 'null'
+        stale:
+          description: Set while the text was written for another rule or intent
+          oneOf:
+            - $ref: '#/components/schemas/Stale'
+            - type: 'null'
+        previews:
+          type: array
+          description: The text for three invented customers. Empty without a text.
+          items: { $ref: '#/components/schemas/Preview' }
+        draft:
+          x-may-change: 5d
+          description: The text that is being written. Always `null` until 5d.
+          oneOf:
+            - $ref: '#/components/schemas/Draft'
+            - type: 'null'
+
+    Stale:
+      type: object
+      x-may-change: 5c
+      required: [changed, rule, intent]
+      properties:
+        changed:
+          type: array
+          items: { type: string, enum: [audience, offer, tone, language, message_goal] }
+        rule:
+          description: The rule the text was written for. Send both values in an edit to undo the change.
+          $ref: '#/components/schemas/Rule'
+        intent: { $ref: '#/components/schemas/Intent' }
+
+    Preview:
+      type: object
+      required: [customer, message]
+      properties:
+        customer:
+          type: object
+          required: [first_name, last_name, city]
+          properties:
+            first_name: { type: string }
+            last_name: { type: string }
+            city: { type: string }
+        message:
+          description: Plain text. The email is sent as HTML with the same text.
+          $ref: '#/components/schemas/Message'
+
+    Draft:
+      type: object
+      x-may-change: 5d
+      required: [generation_id, last_seq, text]
+      properties:
+        generation_id: { type: string, format: uuid }
+        last_seq:
+          type: integer
+          description: '`text` contains every delta up to this one. Ignore them.'
+        text:
+          type: object
+          properties:
+            subject: { type: string }
+            body: { type: string }
+        reason:
+          type: string
+          description: Why the text is written a second time, such as `offer_mismatch`
+
+    Warning:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          required: [requires_acknowledgement]
+          properties:
+            requires_acknowledgement: { type: boolean }
+
+    Length:
+      type: object
+      required: [field, limit, longest, too_long, empty]
+      properties:
+        field: { type: string, enum: [sms.body, email.subject, email.body] }
+        limit: { type: integer }
+        longest: { type: integer, description: Longest text after the variables are replaced }
+        too_long: { type: integer, description: Recipients whose text is over the limit }
+        empty: { type: integer, description: Recipients whose text is empty }
+
+    DeliveryCounts:
+      type: object
+      description: Always all six, also those with 0
+      required: [pending, sending, sent, failed, skipped, unknown]
+      properties:
+        pending: { type: integer }
+        sending: { type: integer }
+        sent: { type: integer, description: 'Accepted by the provider, not delivered' }
+        failed: { type: integer }
+        skipped: { type: integer, description: 'Consent was withdrawn, or the address changed' }
+        unknown: { type: integer, description: May or may not have been accepted }
+
+    ChannelDelivery:
+      type: object
+      required: [channel, counts, paused_until]
+      properties:
+        channel: { $ref: '#/components/schemas/Channel' }
+        counts: { $ref: '#/components/schemas/DeliveryCounts' }
+        paused_until:
+          type: [string, 'null']
+          format: date-time
+          description: The provider asked to wait or is not available. Only while messages are left.
+
+    DeliveryEvent:
+      type: object
+      description: |
+        The counts of a campaign that is still sending. Compare `version` and `read_at` with the
+        state on the screen. The last counts arrive with the `state` that says `completed`.
+      required: [version, read_at, delivery]
+      properties:
+        version: { type: integer }
+        read_at: { type: string, format: date-time }
+        delivery:
+          type: array
+          items: { $ref: '#/components/schemas/ChannelDelivery' }
+
+    ContentDelta:
+      type: object
+      x-may-change: 5d
+      required: [channel, generation_id, seq, field, text]
+      properties:
+        channel: { $ref: '#/components/schemas/Channel' }
+        generation_id: { type: string, format: uuid }
+        seq:
+          type: integer
+          minimum: 1
+          description: Rises by 1 within a generation. The subject and the body of an email share it.
+        field: { type: string, enum: [subject, body] }
+        text: { type: string }
+
+    Clarification:
+      type: object
+      required: [id, round, own_text_allowed, conditions, assumptions, channels, intent, offer, questions, counts]
+      properties:
+        id: { type: string, description: Send it with the answers }
+        round: { type: integer, minimum: 1, maximum: 3 }
+        own_text_allowed:
+          type: boolean
+          description: |
+            `false` in the last round, because an own text needs another analysis. Options and a
+            rule from the editor are always possible.
+        conditions:
+          type: array
+          description: What is certain. Can be empty.
+          items: { $ref: '#/components/schemas/Condition' }
+        assumptions:
+          type: array
+          description: Values in `conditions` that nobody wrote
+          items: { $ref: '#/components/schemas/Assumption' }
+        channels:
+          type: array
+          items: { $ref: '#/components/schemas/Channel' }
+        intent:
+          description: What was understood. The offer is in it only if it is certain.
+          $ref: '#/components/schemas/Intent'
+        offer:
+          type: object
+          required: [status]
+          properties:
+            status: { type: string, enum: [none, clear, unclear, unproven] }
+            quote: { type: string }
+            source: { type: string, enum: [brief, answer] }
+            values: { type: array, items: { type: integer } }
+        questions:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Question' }
+        counts:
+          description: '`null` without a question about the audience'
+          oneOf:
+            - $ref: '#/components/schemas/Counts'
+            - type: 'null'
+
+    Question:
+      type: object
+      description: A question of the AI has a `text`, and one of the backend a `code`.
+      required: [id, kind, options, recommended]
+      properties:
+        id: { type: string, examples: [q1, changed, audience, confirm, offer, unsupported] }
+        kind: { type: string, enum: [audience, offer, unsupported] }
+        code:
+          type: string
+          enum: [no_conditions, conditions_changed, confirm_understanding, offer_unclear, criteria_not_supported]
+        text: { type: string }
+        quote: { type: string, description: The words of the marketer it is about }
+        criteria: { type: array, items: { type: string } }
+        options:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Option' }
+        recommended:
+          description: '`null`: nothing is preselected'
+          oneOf:
+            - type: object
+              required: [option, reason, quote]
+              properties:
+                option: { type: string }
+                reason: { type: string }
+                quote: { type: string }
+            - type: 'null'
+
+    Option:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, examples: [a, flat_20, none, all, earlier, new] }
+        code:
+          type: string
+          enum: [all_customers, confirmed, flat_discount, no_offer_in_text, continue_without, keep_earlier, use_new]
+        label: { type: string }
+        detail: { type: string }
+        percent: { type: integer }
+        conditions: { type: array, items: { $ref: '#/components/schemas/Condition' } }
+        assumptions: { type: array, items: { $ref: '#/components/schemas/Assumption' } }
+
+    Counts:
+      type: object
+      description: |
+        Recipients for every combination of answers to the questions about the audience, all
+        counted at the same moment. A combination that is no valid rule is missing.
+      required: [reference_time, customers, combinations]
+      properties:
+        reference_time: { type: string, format: date-time }
+        customers: { type: integer }
+        combinations:
+          type: array
+          maxItems: 54
+          items:
+            type: object
+            required: [choice, matched, sms, email]
+            properties:
+              choice:
+                type: object
+                description: Question ID to option ID
+                additionalProperties: { type: string }
+                examples: [{ q1: a, q2: b }]
+              matched: { type: integer }
+              sms: { type: integer }
+              email: { type: integer }
+
+    Round:
+      type: object
+      required: [clarification, submission, answered_at]
+      properties:
+        clarification: { $ref: '#/components/schemas/Clarification' }
+        submission: { $ref: '#/components/schemas/Submission' }
+        answered_at: { type: string, format: date-time }
+
+    Answer:
+      type: object
+      description: Either `option` or `text`
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string }
+        option: { type: string }
+        text: { type: string, maxLength: 500 }
+
+    Submission:
+      type: object
+      required: [clarification_id, answers]
+      properties:
+        clarification_id: { type: string }
+        answers:
+          type: array
+          items: { $ref: '#/components/schemas/Answer' }
+        rule:
+          description: |
+            From the rule editor. It replaces the answers to the questions of the kind
+            `audience`, and only those.
+          $ref: '#/components/schemas/Rule'
+
+    AnswersRequest:
+      type: object
+      additionalProperties: false
+      required: [version, clarification_id, answers]
+      properties:
+        version: { $ref: '#/components/schemas/Version' }
+        clarification_id: { type: string }
+        answers:
+          type: array
+          items: { $ref: '#/components/schemas/Answer' }
+        rule: { $ref: '#/components/schemas/Rule' }
+
+    EditRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { $ref: '#/components/schemas/Version' }
+        rule: { $ref: '#/components/schemas/Rule' }
+        intent: { $ref: '#/components/schemas/Intent' }
+        channels:
+          type: array
+          description: The whole new selection. An empty list selects none.
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Channel' }
+        channel:
+          description: The channel of `message`. The two are always sent together.
+          $ref: '#/components/schemas/Channel'
+        message:
+          description: The whole new text. An email needs both parts.
+          $ref: '#/components/schemas/Message'
+
+    ApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [version, snapshot_id, acknowledged, rule, intent, channels, messages]
+      properties:
+        version: { $ref: '#/components/schemas/Version' }
+        snapshot_id: { type: integer, format: int64 }
+        acknowledged:
+          type: array
+          description: Exactly the codes of the warnings with `requires_acknowledgement`
+          items: { type: string }
+        rule: { $ref: '#/components/schemas/Rule' }
+        intent: { $ref: '#/components/schemas/Intent' }
+        channels:
+          type: array
+          description: The selected channels
+          items: { $ref: '#/components/schemas/Channel' }
+        messages:
+          description: The stored text of every selected channel that has one, and no other
+          $ref: '#/components/schemas/Messages'

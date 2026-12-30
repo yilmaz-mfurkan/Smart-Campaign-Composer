@@ -54,7 +54,7 @@ func (c *testCampaign) scan(sql string, args []any, into ...any) {
 func (c *testCampaign) create(rule segment.Rule) (s Snapshot, err error) {
 	ctx := context.Background()
 	err = pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
-		s, err = CreateSnapshot(ctx, tx, c.id, rule, 7, reference)
+		s, err = storeSnapshot(ctx, tx, c.id, rule, 7, reference)
 		return err
 	})
 	return s, err

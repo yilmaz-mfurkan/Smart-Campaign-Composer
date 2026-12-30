@@ -14,7 +14,11 @@ func TestPreviews(t *testing.T) {
 		}
 		for _, p := range previews {
 			// The marketer must see what a customer would get.
-			if want := Render(channel, m, p.Customer); p.Message != want {
+			want := Render(channel, m, p.Customer)
+			if channel == Email {
+				want.Body = Personalize(m.Body, p.Customer) // the same text without HTML
+			}
+			if p.Message != want {
 				t.Errorf("%s: got %q, want %q", channel, p.Message, want)
 			}
 			if p.Customer.FirstName == "" || !strings.Contains(p.Message.Body, p.Customer.FirstName) {

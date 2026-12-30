@@ -54,14 +54,17 @@ func CountAudience(ctx context.Context, db queryer, rule segment.Rule, reference
 	return a, nil
 }
 
-// CreateSnapshot stores the audience of a rule and makes it the current one of
+// storeSnapshot stores the audience of a rule and makes it the current one of
 // the campaign.
 //
 // Counting and storing is one statement on purpose. By default, every statement
 // of a transaction sees what others have committed by then. With two statements,
 // a customer who signs up in between would be stored without being counted, and
 // the marketer would approve a number that is wrong.
-func CreateSnapshot(ctx context.Context, tx pgx.Tx, campaignID string, rule segment.Rule, ruleVersion int, reference time.Time) (Snapshot, error) {
+//
+// Only locked.snapshot may call it, because an older calculation could otherwise
+// replace a newer one.
+func storeSnapshot(ctx context.Context, tx pgx.Tx, campaignID string, rule segment.Rule, ruleVersion int, reference time.Time) (Snapshot, error) {
 	where, args, err := rule.Where(reference)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("create snapshot: %w", err)
@@ -99,6 +102,18 @@ func CreateSnapshot(ctx context.Context, tx pgx.Tx, campaignID string, rule segm
 	_, err = tx.Exec(ctx, `UPDATE campaigns SET current_snapshot_id = $2 WHERE id = $1`, campaignID, s.ID)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("make snapshot current: %w", err)
+	}
+	return s, nil
+}
+
+func readSnapshot(ctx context.Context, db queryer, id int64) (Snapshot, error) {
+	s := Snapshot{ID: id}
+	err := db.QueryRow(ctx, `
+		SELECT rule_version, reference_time, customer_count, matched_count, sms_count, email_count
+		FROM audience_snapshots WHERE id = $1`, id).
+		Scan(&s.RuleVersion, &s.ReferenceTime, &s.Customers, &s.Matched, &s.SMS, &s.Email)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("read snapshot: %w", err)
 	}
 	return s, nil
 }

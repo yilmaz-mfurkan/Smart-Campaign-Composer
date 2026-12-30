@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phases 1 (foundation), 2 (mock provider), 3 (delivery) and 4 (audience rules, snapshots, content rules, blockers and warnings) are complete. Phase 5 (LLM) is in progress: 5a (reading LLM output, questions and answers, mock LLM) is built and waits for review. It is not connected to the database or the API yet. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
+**Current state: phases 1 (foundation), 2 (mock provider), 3 (delivery) and 4 (audience rules, snapshots, content rules, blockers and warnings) are complete. Of phase 5 (LLM), 5a (reading LLM output, questions and answers, mock LLM) and 5b (analysis with the database, edits, snapshots under a lock, recovery) are complete. Next is one checkpoint with content generation, the HTTP endpoints, approval and SSE for delivery, all with the mock. After it come Claude, tested with a fake server, and then live text. `api/openapi.yaml` is a draft of the contract. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
 
 ## Read first
 
@@ -21,7 +21,7 @@ Add a command here only after running it successfully.
 | `make test ARGS="-run Seed -v"` | Extra arguments for `go test`. A pattern with several names needs inner quotes, as shown in the README |
 | `/phase-review [base-commit]` | Evidence report at the end of a phase. Only the owner starts it, in Claude Code |
 
-Planned: `make loadtest`, `make eval`.
+`make loadtest` and `make eval` were cut. See "Not done" in the architecture.
 
 ## Rules that must not be broken
 
@@ -68,6 +68,8 @@ Breaking one of these is a bug even if all tests pass.
 - An analysis after the first round never decides alone. Pass it through `Decisions.protect`, or a condition that the LLM forgot makes the audience larger.
 - `delivery` must not import `campaign`, because that package imports `llm`.
 - Money is whole kuruş in Go and `numeric` in Postgres, never a float.
+- SQL `now()` is the start of the transaction, also after waiting for a lock. Take the reference time of a snapshot with `locked.now`, after the lock.
+- Change a campaign only through `Service.change`, which locks it. Check status and version before anything else, and for a result of the LLM the ID with `waitsFor`.
 - Two statements in one transaction can see different data. Counts and members of a snapshot must come from one statement.
 - Count and send the result of `content.Personalize`, never a text that was put together in another way. The lengths would differ.
 - "yüzden" is not "yüzde", "%30 indirim yarına kadar" is not an upper limit, and "%30 - 3 gün" is not a range. Add an example to `TestPercentages` before changing how percentages are found.

@@ -49,7 +49,7 @@ This document explains **why** the system is designed this way. How it works is 
 
 **Why:** Campaigns do not need bursts. Asking only when ready means there is nothing to undo when a channel pauses, and a message is claimed only just before it is sent, so its lease can be short. The pacer reduces contention from the number of senders to the number of processes.
 
-**Trade-off:** Real throughput will be somewhat below 95 per second, because each permit is picked up slightly late. The limit is a ceiling, not a target. The limiter is one small type, so it can be replaced alone. Contention and throughput will be measured with `make loadtest` and recorded here.
+**Trade-off:** Real throughput will be somewhat below 95 per second, because each permit is picked up slightly late. The limit is a ceiling, not a target. The limiter is one small type, so it can be replaced alone. Contention and throughput with several workers are not measured, because the load test was cut.
 
 ### 3. Permits expire after 40 ms
 
@@ -63,7 +63,7 @@ The time is measured from before the permit query, because the worker cannot kno
 
 **Alternative considered:** Counting in-flight requests together with those completed in the last second gives a stronger guarantee. It requires tracking every request and slows down as provider latency grows, to about 83 per second at 200 ms.
 
-**Trade-off:** If Postgres stays slower than 40 ms, sending stops. That fails in the safe direction. A permit that expires after the claim is visible as a `not_sent` attempt. One that expires before it leaves no trace yet, and a metric for it is planned. A freeze after the last check is still possible, and the provider's 429 covers it.
+**Trade-off:** If Postgres stays slower than 40 ms, sending stops. That fails in the safe direction. A permit that expires after the claim is visible as a `not_sent` attempt. One that expires before it leaves no trace, because the metric for it was cut. A freeze after the last check is still possible, and the provider's 429 covers it.
 
 ### 4. A timeout is not a failure
 
@@ -218,9 +218,11 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 - **Conditions are protected between rounds.** At first, only the label of a chosen option was given to the next analysis. If the LLM forgot it, the audience became larger without a word, and one of our tests even expected that. The backend now keeps selections itself, and asks if a later analysis contradicts them or the brief conditions. The price is one more click when the marketer wanted the change, such as "Ankara instead of İstanbul".
 - **All contradictions are one question.** One for each condition would double the combinations every time, and all of them are counted. The marketer who wants to mix both sides uses the rule editor.
 
+- **Counts for all combinations** come from one transaction and one reference time. We estimated 0.4 seconds for the 54 most expensive ones and measured 0.7 to 0.8. One large statement needed 0.06 seconds, but only without the JIT compiler of Postgres, and about 1 second with it. The simple loop is fast enough in the background, so we kept it.
+
 **Example:** "Added to cart but did not purchase in the last 30 days" can mean no purchase *after the cart addition* or no purchase *at all in 30 days*. The marketer sees both options with recipient counts, and the first is recommended because the reminder is about that cart.
 
-**Trade-off:** Detecting ambiguity depends on the LLM, and the backend cannot verify it. The readable rule on the review screen is the last safeguard, and evaluation measures how often a model is confidently wrong.
+**Trade-off:** Detecting ambiguity depends on the LLM, and the backend cannot verify it. The readable rule on the review screen is the last safeguard, and how often a model is confidently wrong is not measured.
 
 ### 11. The offer is extracted, shown and checked
 
@@ -293,7 +295,9 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 **Trade-off:** One extra click for custom briefs without a key.
 
-### 15. The model is chosen by measurement
+### 15. The model should be chosen by measurement
+
+> **Not done.** The evaluation was cut because of the deadline, so Claude Opus 5.6 is the default without a comparison. Everything below is the plan.
 
 **Decision:** Start with Claude Opus 5.6, run the same evaluation on Sonnet 5.6 and Haiku 5.5, and choose the best balance of quality, latency and cost among those that pass the gates.
 
@@ -385,13 +389,15 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 **Trade-offs:** Two people who edit different fields still get a conflict. If the clock of the database jumps back, the client may ignore a state until the clock catches up. An approval stays safe in both cases.
 
-### 19. OpenAPI contract, checked by tests
+### 19. OpenAPI contract
 
-**Decision:** The API is described in OpenAPI, and tests check real responses against it.
+**Decision:** The API is described in OpenAPI, in `api/openapi.yaml`.
 
-**Alternative:** A Markdown description is easier to write, but nobody notices when it stops matching the code.
+**Alternative:** A Markdown description is easier to write, but types for the frontend cannot be generated from it.
 
-**Why:** The frontend is built later, in a separate session, and depends on this contract.
+**Why:** The frontend is built at the same time, in a separate session, and depends on this contract.
+
+**What changed:** Tests should have checked every response against the contract with `kin-openapi`. They were cut because of the deadline. **Trade-off:** the contract and the code can drift apart without a failing test.
 
 ### 20. Tests run in isolation and cause real crashes
 
@@ -407,7 +413,7 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 ### 21. Go with few dependencies
 
-**Decision:** Go with the standard `net/http`, `pgx` with handwritten SQL, `goose`, the official Anthropic SDK, the Prometheus client and `slog`. `golang.org/x/text` normalizes Unicode. `kin-openapi` is used only in tests. The frontend uses Vue.
+**Decision:** Go with the standard `net/http`, `pgx` with handwritten SQL, `goose`, the official Anthropic SDK and `slog`. `golang.org/x/text` normalizes Unicode. The frontend uses Vue.
 
 **Why Go instead of PHP:** Concurrent workers, rate limiting and streaming are the core of the problem and fit Go well. We also have earlier Go experience and none with PHP.
 
@@ -427,3 +433,5 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 | Kafka or RabbitMQ | See [1](#1-postgres-is-the-queue) |
 | Login and roles | Not requested. Required before any real use |
 | Scheduled sending, A/B variants, content per customer language, CI | Optional in the case. The core flow comes first |
+| Evaluation, load test, metrics, contract tests | Planned, and cut because of the deadline. See [Not done](docs/ARCHITECTURE.md#17-not-done) |
+| Storing whether a person edited a text | The UI asks every time before it replaces a text, so nobody needs to know |

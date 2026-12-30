@@ -316,6 +316,9 @@ func ParseParts(parts ...[]byte) (Rule, error) {
 	return ParseSegment(joined)
 }
 
+// Scope is Segment or AllCustomers, and empty for a rule that was never validated.
+func (r Rule) Scope() string { return r.scope }
+
 // SameConditions compares two lists of conditions by their meaning. Never compare
 // their JSON as text: jsonb changes the order of the fields and the spaces. An
 // invalid list equals nothing, also not itself.

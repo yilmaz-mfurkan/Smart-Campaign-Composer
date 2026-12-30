@@ -1,6 +1,7 @@
 package segment
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -12,6 +13,11 @@ type Assumption struct {
 	Condition string `json:"condition"`
 	Field     string `json:"field"`
 	Value     any    `json:"value"`
+}
+
+// Equal compares by meaning: a number is a float64 after it was stored as JSON.
+func (a Assumption) Equal(other Assumption) bool {
+	return a.Condition == other.Condition && a.Field == other.Field && fmt.Sprint(a.Value) == fmt.Sprint(other.Value)
 }
 
 // Assumptions returns the values of a rule that are not in the texts of the
