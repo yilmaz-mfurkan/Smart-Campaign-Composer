@@ -380,6 +380,8 @@ The words for limits are a list, and a list cannot be complete. A wording that i
 | Contains only a piece of a percentage, such as `%` or `%3` from "%30" | Wrong: one corrective call |
 | Unclear, or several percentages | The marketer is asked |
 
+If an answer contains the quote, the newest such answer decides and not the brief. The source, `brief` or `answer`, is returned with the result.
+
 The percentages are read from the brief at the position of the quote. "%50" quoted from "%50'ye varan" is therefore unclear as well.
 
 In a text, every percentage must be clear and equal to the offer. Without an offer, every percentage is wrong, "%0 faiz" as well. Promises without a percentage, such as "faizsiz", are not found and stay with the human review. After the one corrective call, generated text that is still wrong is not stored. Text that only leaves out the offer is stored with a warning.

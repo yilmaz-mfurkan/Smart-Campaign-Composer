@@ -222,6 +222,38 @@ func CheckEvidence(percent int, quote string, sources ...string) Evidence {
 	return EvidenceMatches
 }
 
+// Where the marketer wrote the evidence for an offer.
+const (
+	FromBrief  = "brief"
+	FromAnswer = "answer"
+)
+
+// FindEvidence is CheckEvidence for a brief and the answers to questions about
+// it, oldest first. It also returns where the evidence is.
+//
+// The newest answer that contains the quote decides. It settles what the brief
+// left open, so the same question does not come back every time.
+func FindEvidence(percent int, quote, brief string, answers []string) (result Evidence, source string) {
+	for _, answer := range slices.Backward(answers) {
+		if result = CheckEvidence(percent, quote, answer); result != EvidenceWrong {
+			return result, FromAnswer
+		}
+	}
+	if result = CheckEvidence(percent, quote, brief); result != EvidenceWrong {
+		return result, FromBrief
+	}
+	return EvidenceWrong, ""
+}
+
+// Contains says whether one of the texts contains the quote. Case, spaces and
+// encoding do not matter.
+func Contains(quote string, texts ...string) bool {
+	quote = normalize(quote)
+	return quote != "" && slices.ContainsFunc(texts, func(text string) bool {
+		return strings.Contains(normalize(text), quote)
+	})
+}
+
 // Codes of the problems that depend on the offer.
 const (
 	OfferMismatch = "offer_mismatch"

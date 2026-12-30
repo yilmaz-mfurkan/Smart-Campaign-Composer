@@ -319,3 +319,45 @@ func TestCheckGenerated(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestFindEvidence(t *testing.T) {
+	tests := []struct {
+		name         string
+		percent      int
+		quote, brief string
+		answers      []string
+		want         Evidence
+		source       string
+	}{
+		{"in the brief", 30, "%30", "Sepette %30 indirim", []string{"Evet"}, EvidenceMatches, FromBrief},
+		{"in an answer", 25, "%25", "İndirim yapalım", []string{"%25 olsun"}, EvidenceMatches, FromAnswer},
+		{"in both", 30, "%30", "Sepette %30 indirim", []string{"evet, %30"}, EvidenceMatches, FromAnswer},
+		// The answer settles what the brief left open. Otherwise, the same question
+		// would come back every time.
+		{"answer to an unclear brief", 50, "%50", "%50'ye varan indirim", []string{"herkese %50"}, EvidenceMatches, FromAnswer},
+		{"unclear answer to a clear brief", 50, "%50", "%50 indirim", []string{"aslında %50'ye varan"}, EvidenceUnclear, FromAnswer},
+		{"the newest answer counts", 50, "%50", "İndirim", []string{"%50 olsun", "yok, %50'ye varan"}, EvidenceUnclear, FromAnswer},
+		{"nowhere", 30, "%30", "İndirim yapalım", []string{"Evet"}, EvidenceWrong, ""},
+		{"another number", 40, "%30", "Sepette %30 indirim", nil, EvidenceWrong, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, source := FindEvidence(tt.percent, tt.quote, tt.brief, tt.answers)
+			if got != tt.want || source != tt.source {
+				t.Errorf("got %v from %q, want %v from %q", got, source, tt.want, tt.source)
+			}
+		})
+	}
+}
+
+func TestContains(t *testing.T) {
+	texts := []string{"Sepete ürün EKLEYİP\nalmayanlar", "Ankara olsun"}
+	for quote, want := range map[string]bool{
+		"ekleyip almayan": true, "ankara": true, "u\u0308ru\u0308n": true,
+		"daha geniş kitle": false, "": false, "  ": false,
+	} {
+		if got := Contains(quote, texts...); got != want {
+			t.Errorf("%q: got %v, want %v", quote, got, want)
+		}
+	}
+}
