@@ -19,7 +19,7 @@ async function retry() {
   busy.value = true
   error.value = null
   try {
-    await props.act({ type: 'analyze' })
+    await props.act({ type: 'analyze', version: props.campaign.version })
   } catch (e) {
     error.value = errorText(e)
   } finally {

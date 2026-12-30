@@ -66,14 +66,15 @@ export function toRule(draft: AudienceDraft): { rule: Rule; problems: FieldProbl
   if (draft.conditions.length === 0) problems.conditions = { code: 'empty_rule' }
   const conditions = draft.conditions.map((c): Condition => {
     if (c.unknown) return c.unknown
+    const type = c.type as Condition['type'] // one of TYPES, because the others are unknown
     if (c.type === 'city') {
       const city = findProvince(c.city)
       if (c.city.trim() && !city) problems['city.in'] = { code: 'unknown_city', meta: { value: c.city.trim() } }
       else if (c.in.length === 0 && !city) problems['city.in'] = { code: 'missing_value' }
-      return { type: c.type, in: city && !c.in.includes(city) ? [...c.in, city] : [...c.in] }
+      return { type, in: city && !c.in.includes(city) ? [...c.in, city] : [...c.in] }
     }
     if (c.type === 'total_spent') {
-      const condition: Condition = { type: c.type }
+      const condition: Condition = { type }
       if (!c.min.trim() && !c.max.trim()) problems['total_spent.min'] = { code: 'missing_value' }
       for (const side of ['min', 'max'] as const) {
         const amount = parseAmount(c[side])
@@ -85,9 +86,9 @@ export function toRule(draft: AudienceDraft): { rule: Rule; problems: FieldProbl
     const days = wholeNumber(c.days)
     if (days === null) {
       problems[`${c.type}.within_days`] = { code: 'not_whole' }
-      return { type: c.type }
+      return { type }
     }
-    return { type: c.type, within_days: days }
+    return { type, within_days: days }
   })
   return { rule: { scope: 'SEGMENT', conditions }, problems }
 }

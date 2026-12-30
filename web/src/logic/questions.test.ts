@@ -8,10 +8,10 @@ const question = (q: Partial<Question> & { id: string }): Question => ({
   kind: 'audience', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], recommended: null, ...q,
 })
 const recommended = { option: 'a', reason: 'Because', quote: '' }
-const clarification = (questions: Question[], round = 1): Clarification => ({
-  id: 'c1', round, conditions: [], assumptions: null, channels: ['sms', 'email'],
+const clarification = (questions: Question[], own_text_allowed = true): Clarification => ({
+  id: 'c1', round: 1, own_text_allowed, conditions: [], assumptions: [], channels: ['sms', 'email'],
   intent: { offer: { type: 'none' }, tone: 'friendly', language: 'tr', message_goal: 'x' },
-  offer: { status: 'none' }, questions,
+  offer: { status: 'none' }, questions, counts: null,
 })
 const pick = (options: Record<string, string>): Selection =>
   Object.fromEntries(Object.entries(options).map(([q, option]) => [q, { option }]))
@@ -34,9 +34,11 @@ describe('preselection', () => {
 })
 
 describe('own text', () => {
-  test('is possible in rounds 1 and 2, and not in round 3', () => {
+  test('is possible if the server says so, and never for a criterion that is not supported', () => {
     const q = question({ id: 'q1' })
-    expect([1, 2, 3].map((round) => ownTextAllowed(clarification([q], round), q))).toEqual([true, true, false])
+    expect([true, false].map((allowed) => ownTextAllowed(clarification([q], allowed), q))).toEqual([true, false])
+    const unsupported = question({ id: 'unsupported', kind: 'unsupported' })
+    expect(ownTextAllowed(clarification([unsupported]), unsupported)).toBe(false)
   })
   test('counts once it has text, and not above 500 characters', () => {
     const c = clarification([question({ id: 'q1' })])
@@ -70,10 +72,10 @@ describe('answers', () => {
 
 test('a question is a confirmation if there is only one possible answer', () => {
   const all = question({ id: 'audience', code: 'no_conditions', options: [{ id: 'all', code: 'all_customers' }] })
-  expect(isConfirmation(clarification([all], 1), all)).toBe(false) // or an own text
-  expect(isConfirmation(clarification([all], 3), all)).toBe(true)
+  expect(isConfirmation(clarification([all]), all)).toBe(false) // or an own text
+  expect(isConfirmation(clarification([all], false), all)).toBe(true)
   const unsupported = question({ id: 'unsupported', kind: 'unsupported', options: [{ id: 'continue' }] })
-  expect(isConfirmation(clarification([unsupported], 1), unsupported)).toBe(true)
+  expect(isConfirmation(clarification([unsupported]), unsupported)).toBe(true)
 })
 
 describe('counts', () => {

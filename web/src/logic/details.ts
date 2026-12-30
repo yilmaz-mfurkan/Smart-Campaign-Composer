@@ -33,7 +33,7 @@ export function toIntent(draft: DetailsDraft): { intent: Intent | null; problems
   return {
     intent: {
       offer: draft.offer === 'percent' ? { type: 'percent', value: percent! } : { type: 'none' },
-      tone: draft.tone,
+      tone: draft.tone as Intent['tone'], // the server refuses one it does not know
       language: draft.language,
       message_goal: draft.goal,
     },

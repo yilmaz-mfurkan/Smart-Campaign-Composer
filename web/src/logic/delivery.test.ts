@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 import { messagesOf, totals } from './delivery'
 
-const sms = { channel: 'sms' as const, counts: { sent: 80, unknown: 4, failed: 3, skipped: 2, sending: 1, pending: 10 } }
-const email = { channel: 'email' as const, counts: { sent: 50, unknown: 1, failed: 0, skipped: 0, sending: 0, pending: 0 } }
+const sms = { channel: 'sms' as const, paused_until: null, counts: { sent: 80, unknown: 4, failed: 3, skipped: 2, sending: 1, pending: 10 } }
+const email = { channel: 'email' as const, paused_until: null, counts: { sent: 50, unknown: 1, failed: 0, skipped: 0, sending: 0, pending: 0 } }
 
 test('all six numbers belong to the messages', () => {
   expect(messagesOf(sms)).toBe(100)

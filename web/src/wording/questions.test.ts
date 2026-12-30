@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest'
-import type { Option, Question } from '../api/types'
+import type { Condition, Option, Question } from '../api/types'
 import { answerText, optionText, questionText } from './questions'
 
-const city = { type: 'city', in: ['Ankara'] }
+const city: Condition = { type: 'city', in: ['Ankara'] }
 const changed = (earlier: Option, later: Option): Question => ({
   id: 'changed', kind: 'audience', code: 'conditions_changed', options: [earlier, later], recommended: null,
 })
@@ -37,7 +37,8 @@ test('a question of the AI keeps its own text and quote', () => {
 })
 
 test('unknown codes get a general text', () => {
-  const q: Question = { id: 'x', kind: 'x', code: 'something_new', options: [{ id: 'y', code: 'something_new' }, { id: 'z', conditions: [city] }], recommended: null }
+  // Newer than this contract.
+  const q = { id: 'x', kind: 'x', code: 'something_new', options: [{ id: 'y', code: 'something_new' }, { id: 'z', conditions: [city] }], recommended: null } as unknown as Question
   expect(questionText(q).heading).toBe('One more question about your campaign')
   expect(optionText(q, q.options[0]!).label).toBe('Option 1')
   expect(optionText(q, q.options[1]!)).toMatchObject({ label: 'Option 2', sentence: [{ text: 'Ankara', strong: true }] })

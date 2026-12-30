@@ -1,7 +1,7 @@
 // Invented data for the development page and the tests. Nothing here is part of the
 // production build, and no screen reads it.
 import type {
-  Action, Campaign, CampaignListItem, ChannelDelivery, ChannelState, Clarification, Config, Message, Preview, Problem, Question,
+  Action, Campaign, CampaignListItem, ChannelDelivery, ChannelState, Clarification, Condition, Config, Intent, Message, Preview, Problem, Question,
 } from '../api/types'
 
 export const config: Config = {
@@ -25,10 +25,10 @@ const today = (hours: number, minutes: number) => {
   return date.toISOString()
 }
 
-const city = { type: 'city', in: ['İstanbul'] }
-const cart = (days: number) => ({ type: 'abandoned_cart', within_days: days })
-const spent = (min: number) => ({ type: 'total_spent', min })
-const intent = { offer: { type: 'percent' as const, value: 30 }, tone: 'friendly', language: 'tr' as const, message_goal: GOAL }
+const city: Condition = { type: 'city', in: ['İstanbul'] }
+const cart = (days: number): Condition => ({ type: 'abandoned_cart', within_days: days })
+const spent = (min: number): Condition => ({ type: 'total_spent', min })
+const intent: Intent = { offer: { type: 'percent', value: 30 }, tone: 'friendly', language: 'tr', message_goal: GOAL }
 
 /* --- texts --- */
 export const SMS = 'Merhaba {{first_name}}, sepetindeki ürünler hâlâ seni bekliyor. %30 indirimle alışverişini şimdi tamamlayabilirsin.'
@@ -77,13 +77,15 @@ const OFFER: Question = {
 }
 const NOBODY: Question = { id: 'audience', kind: 'audience', code: 'no_conditions', recommended: null, options: [{ id: 'all', code: 'all_customers' }] }
 const CONFIRM: Question = { id: 'confirm', kind: 'audience', code: 'confirm_understanding', recommended: null, options: [{ id: 'yes', code: 'confirmed' }] }
+/** Codes that are newer than this frontend. */
+const NEWER = { id: 'x', kind: 'new_kind', code: 'new_code', recommended: null, options: [{ id: 'one', code: 'new_option' }, { id: 'two', conditions: [{ type: 'loyalty_level' }] }] } as unknown as Question
 const changed = (earlier: Question['options'][number], later: Question['options'][number]): Question => ({
   id: 'changed', kind: 'audience', code: 'conditions_changed', recommended: null, options: [earlier, later],
 })
 
 const clarification = (questions: Question[], more: Partial<Clarification> = {}): Clarification => ({
-  id: '0197f0c2-0000-7000-8000-000000000001', round: 1, conditions: [city], assumptions: null, channels: ['sms', 'email'], intent,
-  offer: { status: 'clear', quote: '%30 indirim', source: 'brief' }, questions, ...more,
+  id: '0197f0c2-0000-7000-8000-000000000001', round: 1, own_text_allowed: true, conditions: [city], assumptions: [], channels: ['sms', 'email'], intent,
+  offer: { status: 'clear', quote: '%30 indirim', source: 'brief' }, questions, counts: null, ...more,
 })
 
 /* --- campaigns --- */
@@ -117,7 +119,7 @@ export function reviewCampaign(more: Partial<Campaign> = {}): Campaign {
     rule: { scope: 'SEGMENT', conditions: [cart(30), city, spent(1000)] }, intent,
     offer_evidence: { quote: '%30 indirim', source: 'brief' },
     assumptions: [{ condition: 'abandoned_cart', field: 'within_days', value: 30 }], unsupported: ['kadın müşterilere'],
-    snapshot: { id: 41, matched: 214, customers: 5000, sms: 168, email: 181, counted_at: today(14, 2), expires_at: today(14, 17) },
+    snapshot: { id: 41, matched: 214, customers: 5000, sms: 168, email: 181, counted_at: today(14, 2), expires_at: today(14, 17), change: null },
     channels: [channel('sms', { body: SMS }, 168), channel('email', EMAIL, 181)],
     lengths: [
       { field: 'sms.body', limit: 160, longest: 134, too_long: 0, empty: 0 },
@@ -131,7 +133,7 @@ export function reviewCampaign(more: Partial<Campaign> = {}): Campaign {
 const largeAudience = { code: 'large_audience', field: 'audience', requires_acknowledgement: true, meta: { share: 0.62, threshold: 0.5 } }
 const everyone = {
   rule: { scope: 'ALL_CUSTOMERS' as const }, assumptions: [],
-  snapshot: { id: 44, matched: 5000, customers: 5000, sms: 3925, email: 4230, counted_at: today(14, 2), expires_at: today(14, 17) },
+  snapshot: { id: 44, matched: 5000, customers: 5000, sms: 3925, email: 4230, counted_at: today(14, 2), expires_at: today(14, 17), change: null },
   channels: [channel('sms', { body: SMS }, 3925), channel('email', EMAIL, 4230)],
 }
 
@@ -185,13 +187,13 @@ export const states: Record<string, DevState> = {
   'question-last': {
     group: 'Questions', name: 'Third round, one side without a condition',
     campaign: asking(
-      clarification([changed({ id: 'earlier', code: 'keep_earlier', conditions: [city] }, { id: 'new', code: 'use_new', conditions: [] }), UNSUPPORTED], { round: 3, conditions: [cart(30)], assumptions: [{ condition: 'abandoned_cart', field: 'within_days', value: 30 }] }),
+      clarification([changed({ id: 'earlier', code: 'keep_earlier', conditions: [city] }, { id: 'new', code: 'use_new', conditions: [] }), UNSUPPORTED], { round: 3, own_text_allowed: false, conditions: [cart(30)], assumptions: [{ condition: 'abandoned_cart', field: 'within_days', value: 30 }] }),
       [[{ changed: 'earlier' }, 312, 241, 262], [{ changed: 'new' }, 1560, 1225, 1320]],
     ),
   },
   'question-unknown': {
     group: 'Questions', name: 'Unknown codes',
-    campaign: asking(clarification([{ id: 'x', kind: 'new_kind', code: 'new_code', recommended: null, options: [{ id: 'one', code: 'new_option' }, { id: 'two', conditions: [{ type: 'loyalty_level' }] }] }]), []),
+    campaign: asking(clarification([NEWER]), []),
   },
 
   review: { group: 'Review', name: 'Ready', campaign: reviewCampaign() },
@@ -262,7 +264,7 @@ export const states: Record<string, DevState> = {
   'review-nobody': {
     group: 'Review', name: 'Nobody matches',
     campaign: reviewCampaign({
-      snapshot: { id: 45, matched: 0, customers: 5000, sms: 0, email: 0, counted_at: today(14, 2), expires_at: today(14, 17) },
+      snapshot: { id: 45, matched: 0, customers: 5000, sms: 0, email: 0, counted_at: today(14, 2), expires_at: today(14, 17), change: null },
       channels: [channel('sms', { body: SMS }, 0), channel('email', EMAIL, 0)], lengths: [], blockers: [{ code: 'empty_audience', field: 'audience' }],
     }),
   },
@@ -272,9 +274,9 @@ export const states: Record<string, DevState> = {
     campaign: reviewCampaign({ title: '<b>Bold</b> & <img src=x onerror=alert(1)>', channels: [channel('sms', { body: '<script>alert(1)</script> {{first_name}}' }, 168), channel('email', { subject: '<i>x</i>', body: '<a href="#">link</a>' }, 181)] }),
   },
 
-  sending: { group: 'Delivery', name: 'Sending', campaign: sent('sending', [{ channel: 'sms', counts: counts(82, 1, 1, 2, 6, 76) }, { channel: 'email', counts: counts(124, 0, 0, 0, 9, 48) }]) },
-  finished: { group: 'Delivery', name: 'Finished, some not confirmed', campaign: sent('completed', [{ channel: 'sms', counts: counts(159, 4, 3, 2, 0, 0) }, { channel: 'email', counts: counts(180, 1, 0, 0, 0, 0) }]) },
-  'finished-all': { group: 'Delivery', name: 'Finished, all accepted, one channel', campaign: sent('completed', [{ channel: 'sms', counts: counts(168, 0, 0, 0, 0, 0) }], { channels: [channel('sms', { body: SMS }, 168), channel('email', EMAIL, 181, { selected: false })] }) },
+  sending: { group: 'Delivery', name: 'Sending', campaign: sent('sending', [{ channel: 'sms', paused_until: null, counts: counts(82, 1, 1, 2, 6, 76) }, { channel: 'email', paused_until: null, counts: counts(124, 0, 0, 0, 9, 48) }]) },
+  finished: { group: 'Delivery', name: 'Finished, some not confirmed', campaign: sent('completed', [{ channel: 'sms', paused_until: null, counts: counts(159, 4, 3, 2, 0, 0) }, { channel: 'email', paused_until: null, counts: counts(180, 1, 0, 0, 0, 0) }]) },
+  'finished-all': { group: 'Delivery', name: 'Finished, all accepted, one channel', campaign: sent('completed', [{ channel: 'sms', paused_until: null, counts: counts(168, 0, 0, 0, 0, 0) }], { channels: [channel('sms', { body: SMS }, 168), channel('email', EMAIL, 181, { selected: false })] }) },
 }
 
 export function campaignList(open?: Campaign): CampaignListItem[] {

@@ -88,7 +88,7 @@ test('approval is available without blockers and warnings to accept', async () =
 })
 test('not confirmed has its own number and is not called failed', async () => {
   const campaign = state('finished')
-  campaign.delivery = [{ channel: 'sms', counts: { sent: 10, unknown: 4, failed: 0, skipped: 0, sending: 0, pending: 0 } }]
+  campaign.delivery = [{ channel: 'sms', paused_until: null, counts: { sent: 10, unknown: 4, failed: 0, skipped: 0, sending: 0, pending: 0 } }]
   const html = await render(campaign)
   const number = (name: string) => html.match(new RegExp(`${name}</dt><dd[^>]*>(\\d+)`))?.[1]
   expect(number('Not confirmed')).toBe('4')

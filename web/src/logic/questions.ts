@@ -5,11 +5,6 @@ import { length, LIMITS } from './text'
 export type Choice = { option: string } | { text: string }
 export type Selection = Record<string, Choice | undefined>
 
-/** An own text starts another analysis, and there are at most three. */
-const LAST_ROUND = 3
-
-export const isLastRound = (c: Clarification) => c.round >= LAST_ROUND
-
 /** Selects only what the API recommends, and nothing if the audience changed. */
 export function initialSelection(c: Clarification): Selection {
   const selection: Selection = {}
@@ -24,7 +19,7 @@ const hasOption = (q: Question, id: string) => q.options.some((o) => o.id === id
 
 /** Criteria that are not supported can only be left out, so they are confirmed. */
 export function ownTextAllowed(c: Clarification, q: Question): boolean {
-  return !isLastRound(c) && q.kind !== 'unsupported'
+  return c.own_text_allowed && q.kind !== 'unsupported'
 }
 
 /** One possible answer is a checkbox. A single radio button would look already decided. */

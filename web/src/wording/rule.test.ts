@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest'
+import type { Assumption, Condition } from '../api/types'
 import { assumptionText, conditionsText, ruleText, sideText } from './rule'
 
 const plain = (parts: { text: string }[]) => parts.map((p) => p.text).join('')
-const city = { type: 'city', in: ['Ankara', 'İzmir'] }
+const city: Condition = { type: 'city', in: ['Ankara', 'İzmir'] }
 
 test('a rule is a sentence in a fixed order', () => {
   expect(plain(conditionsText([{ type: 'purchased', within_days: 60 }, city]))).toBe('Ankara or İzmir · Purchased in the last 60 days')
@@ -17,7 +18,7 @@ test('amounts have separators, and decimals only if there are some', () => {
 })
 
 test('an unknown condition stays visible', () => {
-  expect(plain(conditionsText([{ type: 'loyalty_level' }]))).toBe('Another condition (loyalty_level)')
+  expect(plain(conditionsText([{ type: 'loyalty_level' } as unknown as Condition]))).toBe('Another condition (loyalty_level)')
 })
 
 test('only the scope means all customers', () => {
@@ -37,5 +38,5 @@ test('assumptions, with a general text for unknown fields', () => {
   expect(assumptionText({ condition: 'purchased', field: 'within_days', value: 30 })).toBe('the last 30 days')
   expect(assumptionText({ condition: 'city', field: 'in', value: 'Van' })).toBe('Van')
   expect(assumptionText({ condition: 'total_spent', field: 'min', value: '2000.5' })).toBe('at least 2,000.50 TL')
-  expect(assumptionText({ condition: 'x', field: 'y', value: 7 })).toBe('7')
+  expect(assumptionText({ condition: 'x', field: 'y', value: 7 } as unknown as Assumption)).toBe('7')
 })

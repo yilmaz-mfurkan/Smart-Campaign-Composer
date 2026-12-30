@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Assumption, Rule } from '../api/types'
+import type { Assumption, Condition, Rule } from '../api/types'
 import { addCondition, audienceKey, isAssumed, toAudienceDraft, toRule, unusedTypes } from './audience'
 
 const rule: Rule = {
@@ -33,7 +33,7 @@ test('everything that is missing is reported at once', () => {
   })
 })
 test('an unknown condition is kept as it is and never dropped', () => {
-  const strange = { type: 'loyalty_level', min: 3 }
+  const strange = { type: 'loyalty_level', min: 3 } as unknown as Condition
   expect(toRule(toAudienceDraft({ scope: 'SEGMENT', conditions: [strange] })).rule.conditions).toEqual([strange])
 })
 

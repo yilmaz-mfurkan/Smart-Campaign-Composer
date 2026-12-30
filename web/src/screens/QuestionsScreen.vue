@@ -11,7 +11,7 @@ import NoticeBox from '../components/NoticeBox.vue'
 import RailButton from '../components/RailButton.vue'
 import SentenceText from '../components/SentenceText.vue'
 import {
-  answersOf, audienceQuestions, countOf, firstOpen, initialSelection, isConfirmation, isLastRound, isOwnText,
+  answersOf, audienceQuestions, countOf, firstOpen, initialSelection, isConfirmation, isOwnText,
   openQuestions, ownTextAllowed, type Selection,
 } from '../logic/questions'
 import { length, LIMITS } from '../logic/text'
@@ -107,7 +107,7 @@ async function send() {
   // Set before the answer, because the next round can arrive first.
   sent.value = true
   try {
-    await props.act({ type: 'answer', submission: { ...answersOf(c.value, selection.value), ...(ownRule.value && { rule: ownRule.value }) } })
+    await props.act({ type: 'answer', version: props.campaign.version, submission: { ...answersOf(c.value, selection.value), ...(ownRule.value && { rule: ownRule.value }) } })
   } catch (e) {
     sent.value = false
     error.value = errorText(e)
@@ -188,7 +188,7 @@ const viewingBrief = ref(false)
           <component :is="single ? 'h1' : 'h2'" :tabindex="single ? -1 : undefined">{{ questionText(q).heading }}</component>
         </legend>
         <p v-if="questionText(q).about" :id="`about-${q.id}`" class="about written">{{ questionText(q).about }}</p>
-        <p v-if="i === 0 && isLastRound(c)" class="about">This is the last round, so please choose one of the answers.</p>
+        <p v-if="i === 0 && !c.own_text_allowed" class="about">This is the last round, so please choose one of the answers.</p>
         <p v-if="i === 0 && c.conditions.length > 0 && !confirms && !ownRule" class="clear">
           <b>Already clear</b> <SentenceText :parts="conditionsText(c.conditions)" />
           <span v-if="assumed(c.assumptions)" class="assumption"><AppIcon name="info" />Assumes {{ assumed(c.assumptions) }}</span>
@@ -275,7 +275,7 @@ const viewingBrief = ref(false)
       button="Use this audience"
       busy-text="Use this audience"
       :rule="startRule"
-      :assumptions="ownRule ? [] : (clarification.assumptions ?? [])"
+      :assumptions="ownRule ? [] : clarification.assumptions"
       :found="editor.found"
       :save="useRule"
       @close="editor = null"
