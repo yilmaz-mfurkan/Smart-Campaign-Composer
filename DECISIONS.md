@@ -309,7 +309,9 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 | Women over 25 in Bursa | Bursa and 20%. Both other criteria were listed as unsupported |
 | "çok harcayan" and "yüzde elliye varan" | A question about the spending, and the offer was marked as unclear |
 
-Two things in the output were wrong, and each got a rule in the prompt. The message goal described the audience, also with criteria that are not used. And the SMS said "sen" while the email said "siz". The new rules were not tried with the real model yet. Three briefs show that the way works, not how often the model is wrong.
+Two things in the output were wrong, and each got a rule in the prompt. The message goal described the audience, also with criteria that are not used. And the SMS said "sen" while the email said "siz". A few briefs show that the way works, not how often the model is wrong.
+
+**The new rules were tried with the real model**, on commit `440c02a`. Three briefs needed nine calls and no corrective call, with 16,963 input and 7,751 output tokens, about half a cent together. In all three, the message goal no longer names the audience, and the SMS and the email use "sen". Two other mistakes appeared: an invented store and a spelling mistake. We did not change the prompts for them. They are [known limitations](docs/ARCHITECTURE.md#16-known-limitations) and left to the person who reviews the text.
 
 **Why this is acceptable:** The guarantees do not depend on the model. Its output is validated, an offer needs proof from the brief, and a person approves the audience and the texts. A weaker model can cause more questions, more corrective calls and more wrong proposals, and the marketer has to notice the last ones.
 

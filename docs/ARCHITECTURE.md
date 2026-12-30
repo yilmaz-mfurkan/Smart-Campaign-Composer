@@ -1217,7 +1217,7 @@ Scenarios about approval, content and the LLM are added together with those part
 
 ### LLM evaluation
 
-> **Not done.** This is the plan, kept for later. Only three briefs were run against a real model, by hand and without scoring ([results](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)). The thresholds were never set.
+> **Not done.** This is the plan, kept for later. Only a few briefs were run against a real model, by hand and without scoring ([results](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)). The thresholds were never set.
 
 `make eval` would run against real Claude and not be part of `make test`. The pass thresholds are committed before the first real run.
 
@@ -1304,6 +1304,8 @@ Dependency rules: `delivery` never imports `llm`, also not through another packa
 - **One queue per channel.** A very large campaign delays the ones behind it.
 - **SMS length follows the case rule of 160 characters.** Real SMS with characters such as `ş` or `ğ` is split into shorter segments.
 - **Only percentages are checked as offers.** Amounts in lira, free shipping and percentages in words ("yarı fiyatına") are not. Links and phone numbers that are disguised on purpose can be missed.
+- **A text can contain invented facts.** The prompt forbids them, but no code can find them. In a test with the real Claude Haiku 5.5, the texts for a brief about Bursa said "Bursa'daki mağazamızda", although the brief names no store. The person who reviews the text has to notice this.
+- **Spelling is not checked.** In the same test, one message goal said "Indirim" instead of "İndirim". The goal is also the title of the campaign. This, too, is left to the person who reviews it.
 - **No authentication**, and no opt-out text in messages.
 
 ## 17. Not done
