@@ -71,8 +71,8 @@ func CheckCampaign(ctx context.Context, db queryer, s State, now time.Time) (Rev
 	return evaluate(s, lengths, now), nil
 }
 
-// eligible returns how many customers would get a message in a channel.
-func (a Audience) eligible(channel string) int {
+// Eligible returns how many customers would get a message in a channel.
+func (a Audience) Eligible(channel string) int {
 	if channel == content.SMS {
 		return a.SMS
 	}
@@ -88,7 +88,7 @@ func measure(ctx context.Context, db queryer, s State) (lengths []Length, err er
 	}
 	var texts []text
 	for _, c := range s.Channels {
-		if c.Generating || s.Snapshot.eligible(c.Channel) == 0 {
+		if c.Generating || s.Snapshot.Eligible(c.Channel) == 0 {
 			continue
 		}
 		for _, f := range content.Fields(c.Channel, c.Message) {
@@ -162,7 +162,7 @@ func evaluate(s State, lengths []Length, now time.Time) Review {
 
 	var active, empty []ChannelContent
 	for _, c := range s.Channels {
-		if s.Snapshot.eligible(c.Channel) > 0 {
+		if s.Snapshot.Eligible(c.Channel) > 0 {
 			active = append(active, c)
 		} else {
 			empty = append(empty, c)

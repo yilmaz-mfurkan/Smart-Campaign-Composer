@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** Built so far: reading and checking LLM output, the questions to the marketer and the mock LLM (parts of [4](#4-llm-pipeline), without the database, the API and Claude), audience rules and snapshots ([5](#5-audience)), content rules ([6](#6-content-rules)), the check before an approval (part of [7](#7-review-and-approval)), the delivery of approved messages ([8](#8-delivery)), the mock provider ([9](#9-mock-provider)), the database schema and seed data ([10](#10-database-schema)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** The whole way of a campaign works with the mock LLM and through the API, from the brief to the last message. Not built yet: the Claude client, the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). The frontend is built separately and is not merged. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -291,7 +291,7 @@ The answers to one round:
 
 One call per selected channel. The input is only the validated conditions of the rule, the validated `intent` without its evidence, and the longest value length for each personalization variable. The raw brief and customer data are never sent. The output is `body` for SMS, and `subject` and `body` for email.
 
-Partial text is streamed to the UI as a draft. `llm.TextReader` takes it out of the JSON while it arrives, wherever the network cuts it, and never shows half a letter or another field. Validation runs on the complete text, and approval stays blocked until it passes. The "shorten with AI" action uses the same call with the current text and the reason it failed.
+Planned as the live text: partial text is streamed to the UI as a draft. `llm.TextReader` takes it out of the JSON while it arrives, wherever the network cuts it, and never shows half a letter or another field. Validation runs on the complete text, and approval stays blocked until it passes. The "shorten with AI" action uses the same call with the current text and the reason it failed.
 
 ### Overwrite protection
 
@@ -378,7 +378,7 @@ The mock is a small keyword-based parser. It returns **raw JSON** and streams it
 - A brief that exactly matches one of the four bundled examples is not confirmed. The backend makes this comparison (`llm.IsExample`).
 - For any other brief, the backend asks for confirmation of what was understood.
 
-**The examples** are in `internal/llm/examples.go` and nowhere else. The UI will get them from `GET /config` (planned). Two of them lead to a question:
+**The examples** are in `internal/llm/examples.go` and nowhere else. The UI gets them from `GET /config`. Two of them lead to a question:
 
 | Example | Shows |
 |---|---|
@@ -996,7 +996,7 @@ Each side owns its schema. `setup` migrates only the application database, and t
 
 ## 11. API and live updates
 
-[`api/openapi.yaml`](../api/openapi.yaml) is the authoritative contract, and the frontend is built from it. It is still a draft: the parts marked with `x-may-change` can change when content generation (`5c`) and live text (`5d`) are built. This is an overview.
+[`api/openapi.yaml`](../api/openapi.yaml) is the authoritative contract, and the frontend is built from it. The parts marked with `x-may-change: 5d` belong to the live text, which is not built yet. This is an overview.
 
 | Request | Purpose |
 |---|---|
@@ -1020,7 +1020,9 @@ Each side owns its schema. `setup` migrates only the application database, and t
 - Edits carry `version`. An outdated version returns `409 version_conflict` with the current campaign. The client keeps the edit, shows the latest version and never sends it again by itself.
 - Text that breaks a content rule is saved and reported as a blocker. A structurally invalid rule is rejected with `422`.
 - `409` means the screen is out of date or the resource is busy. `422` means the request is invalid or approval is blocked. An expired snapshot appears as a blocker while reviewing and returns `409 snapshot_expired` if approval is attempted anyway.
-- Errors use the same `code`, `field` and `meta` structure as blockers.
+- Errors use the same `code`, `field` and `meta` structure as blockers. An error that depends on the state of the campaign also contains the current campaign.
+- **Bodies are read strictly:** one JSON value, no unknown field, no field twice, at most 1 MB, and only with the type `application/json`. A form of another website can make a browser send JSON, but not with this type.
+- **A change continues if the browser leaves.** It has its own time limit of 10 seconds. Otherwise a generation could be stored without its call being started.
 
 ### Versions and consistent reads
 
@@ -1043,19 +1045,21 @@ Each side owns its schema. `setup` migrates only the application database, and t
 | Event | Content | Sent |
 |---|---|---|
 | `state` | Full campaign, plus partial text with its `generation_id`, `last_seq` and, during a corrective call, the reason code | On connect and on every state change |
-| `content_delta` | `channel`, `generation_id`, `seq`, `field`, `text` | As text arrives |
+| `content_delta` | `channel`, `generation_id`, `seq`, `field`, `text` | As text arrives. Planned with the live text, like the partial text in `state` |
 | `delivery` | Counts per channel and status, cooldown | At most once per second, when changed |
 
 - **Reconnect:** `state` is always sent first. Reading the partial text and subscribing happen under one lock, so no chunk is lost or repeated. The client ignores any `seq` up to `last_seq` and reconnects if it sees a gap.
 - **New generation:** a new `generation_id` tells the client to clear the field. The `state` with the new ID comes before its first delta, and the last delta before the final `state`. `seq` starts at 1, and the subject and the body of an email share it.
 - **Closed tab:** generation continues in the background.
 - **Unknown campaign:** a normal `404`, before a stream starts.
-- **Shutdown:** open streams end when the shutdown starts, so they cannot delay it.
+- **Shutdown:** open streams and running calls end when the shutdown starts, so they cannot delay it.
+- **Start:** the API answers `503` until it has marked the calls of an earlier process as interrupted. A new call could otherwise be mistaken for an old one.
+- **Keepalive:** a comment line every 15 seconds, because nginx closes a connection that is silent for 60. A write has 10 seconds.
 - **Delivery counts** are read from Postgres. The workers are other processes and cannot tell the API what they sent, so one goroutine per watched campaign reads it once per second while it is sending, however many viewers there are.
 - **Slow clients** are disconnected once 16 events wait for them, and recover through `state`. The same happens if a state cannot be read.
 - **Completed campaigns:** the client closes the connection, because `EventSource` would otherwise reconnect forever.
 
-SSE requires the server write timeout to be disabled for that route and nginx buffering to be off.
+The server has no general write timeout, because it would end every stream. The response header `X-Accel-Buffering: no` switches off the buffering of nginx.
 
 ## 12. Observability
 
@@ -1114,7 +1118,7 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 |---|---|
 | **Unit** | Rule validation, SQL building, `Retry-After`, character counting, content rules, mock LLM |
 | **Integration** | Claiming, limiter, approval, snapshots and API against real Postgres |
-| **System** | The real `worker` program, stopped, killed and frozen while it sends. The full flow through the `api` is added with the campaign API |
+| **System** | The real `worker` program, stopped, killed and frozen while it sends. The real `api` program, from a brief to the last event of its delivery, and stopped while it writes a text |
 | **UI** | One Playwright test of the full flow. Added with the frontend and then part of `make test` |
 
 - Each integration test gets its own database, copied from a template.
@@ -1164,7 +1168,17 @@ Scenarios about approval, content and the LLM are added together with those part
 | Retry deadline passed, periodic check not run yet | The message is not claimed |
 | Same key, two different payloads at the same time | One `202`, one `422` |
 | Go HTTP client loses a reused connection | One attempt produces one request |
-| Old generation finishes after a new one | The new content is kept |
+| Old generation finishes after a new one, after a manual edit or after its time limit | The new content is kept, and no corrective call follows |
+| The rule changes while a text is being written | The text is stored with the rule from its start, so it is stale |
+| A channel is switched off while its text is being written | The call ends. The earlier text stays |
+| API stopped while a text is being written | The process ends within 4 seconds. The text is `incomplete` with `interrupted`, and no call after the restart |
+| Every part of an approval differs once from the stored state | `409` with the name of that part, and no messages |
+| An approval and an edit at the same time | One of them is refused. Either all messages exist or none |
+| Creating the messages fails in the middle | No messages, and the campaign stays in review |
+| The worker completes a campaign while its state is read | The state is completely from before that |
+| Many reads while the campaign changes | A newer state never has an earlier `read_at` |
+| A browser does not read its events | Its stream ends, and the others continue |
+| The browser leaves in the middle of a change | The change is stored, and its call starts |
 | Invalid JSON or invented offer | Rejected, and approval stays blocked |
 | Customers sign up while the combinations are counted | All numbers describe the same moment |
 | Two options that are valid alone but not together | The analysis is rejected before the marketer sees it |
@@ -1231,7 +1245,7 @@ The follow-ups include an answer about the audience, one about the offer, one th
 ```text
 cmd/                api, worker, setup, provider
 internal/
-  campaign/         states, versions, analysis, questions and answers, edits, snapshots, stale content, blockers and warnings. Planned: generating content, approval
+  campaign/         states, versions, analysis, questions and answers, edits, snapshots, generating content, stale content, blockers and warnings, approval, reading and watching a campaign
   segment/          rule validation and SQL building
   content/          intent, variables, lengths, offer checks, previews
   llm/              shared interface, reading LLM output, mock, example briefs. Planned: Claude client
@@ -1241,7 +1255,7 @@ internal/
   database/         applying migrations
   seed/             demo customers and edge cases
   service/          health checks, configuration and shutdown
-  systemtest/       tests of the environment and of the real worker program
+  systemtest/       tests of the environment and of the real worker and API programs
   testdb/           one database per integration test
 migrations/         SQL migrations of the application database
 deploy/postgres/    creates the databases and users
