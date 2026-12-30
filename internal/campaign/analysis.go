@@ -60,9 +60,10 @@ type Service struct {
 	limit time.Duration
 	every time.Duration
 
-	ctx     context.Context // ends all analyses
+	ctx     context.Context // ends all calls
 	stop    context.CancelFunc
 	running sync.WaitGroup
+	cancels sync.Map // generation ID of a text to its context.CancelFunc
 }
 
 // NewService returns a service. Call Start before the first request.
@@ -88,7 +89,7 @@ func (s *Service) Start(ctx context.Context) error {
 			case <-ticker.C:
 			}
 			if err := s.failStuck(s.ctx, stuckAfter, failedTimeout); err != nil && s.ctx.Err() == nil {
-				s.log.Error("cannot look for stuck analyses", "error", err)
+				s.log.Error("cannot look for stuck calls", "error", err)
 			}
 		}
 	})
@@ -177,7 +178,7 @@ func (s *Service) Answer(ctx context.Context, campaignID string, version int, su
 		}
 		c.Version++
 		if r != nil {
-			return c.enterReview(ctx, r)
+			return s.enterReview(ctx, c, r)
 		}
 		analysisID, err = s.begin(ctx, c)
 		return err
@@ -191,43 +192,67 @@ func (s *Service) Answer(ctx context.Context, campaignID string, version int, su
 	return nil
 }
 
-// change runs f with the locked campaign. An error of f undoes everything.
+// change runs f with the locked campaign. An error of f undoes everything. Calls of
+// the LLM start and end only after the commit.
 func (s *Service) change(ctx context.Context, campaignID string, f func(c *locked) error) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		c, err := lock(ctx, tx, campaignID)
-		if err != nil {
+	var c *locked
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		if c, err = lock(ctx, tx, campaignID); err != nil {
 			return err
 		}
 		return f(c)
 	})
+	if err != nil {
+		return err
+	}
+	for _, id := range c.stop {
+		if cancel, ok := s.cancels.Load(id); ok {
+			cancel.(context.CancelFunc)()
+		}
+	}
+	for _, w := range c.start {
+		s.running.Go(func() { s.write(w) })
+	}
+	return nil
 }
 
 // begin makes a new analysis the current one. From then on, the result of every
 // earlier analysis is discarded.
 func (s *Service) begin(ctx context.Context, c *locked) (analysisID string, err error) {
-	err = c.tx.QueryRow(ctx, `
-		INSERT INTO llm_generations (campaign_id, kind, provider, model, status, started_at)
-		VALUES ($1, 'analysis', $2, $3, 'running', clock_timestamp()) RETURNING id`,
-		c.ID, s.model.Provider, s.model.Name).Scan(&analysisID)
-	if err != nil {
-		return "", fmt.Errorf("begin analysis: %w", err)
+	if analysisID, err = s.newGeneration(ctx, c, "analysis"); err != nil {
+		return "", err
 	}
 	c.Status, c.AnalysisID = Analyzing, analysisID
 	return analysisID, c.save(ctx)
+}
+
+// newGeneration stores that a call is about to start. The kind is "analysis" or a
+// channel.
+func (s *Service) newGeneration(ctx context.Context, c *locked, kind string) (id string, err error) {
+	err = c.tx.QueryRow(ctx, `
+		INSERT INTO llm_generations (campaign_id, kind, provider, model, status, started_at)
+		VALUES ($1, $2, $3, $4, 'running', clock_timestamp()) RETURNING id`,
+		c.ID, kind, s.model.Provider, s.model.Name).Scan(&id)
+	if err != nil {
+		return "", fmt.Errorf("begin generation: %w", err)
+	}
+	return id, nil
 }
 
 func (s *Service) run(campaignID, analysisID string) {
 	s.running.Go(func() { s.analyze(campaignID, analysisID) })
 }
 
-// failure says why a call has no usable result. It is stored with the generation.
-type failure struct {
+// Failure says why a call has no usable result. It is stored with the generation.
+type Failure struct {
 	Code     string            `json:"code"`
 	Problems []content.Problem `json:"problems,omitzero"` // the model can correct these
+
+	broken bool // a part of the answer had already arrived
 }
 
 // errOutdated means that a newer analysis or the marketer was faster.
-var errOutdated = errors.New("the analysis is not the current one")
+var errOutdated = errors.New("the generation is not the current one")
 
 // analyze calls the LLM and stores the result. No connection is in use during a
 // call.
@@ -285,14 +310,14 @@ func ended(ctx context.Context, other string) string {
 
 // call makes one call and records it. An analysis whose offer is not proven comes
 // with a failure and with a result, which is usable if the correction fails.
-func (s *Service) call(ctx context.Context, log *slog.Logger, analysisID string, in llm.AnalysisInput) (result *llm.Analysis, output []byte, failed *failure) {
+func (s *Service) call(ctx context.Context, log *slog.Logger, analysisID string, in llm.AnalysisInput) (result *llm.Analysis, output []byte, failed *Failure) {
 	start := time.Now()
 	reply, err := s.model.Analyze(ctx, in)
 	took := time.Since(start)
 	if err != nil {
-		failed = &failure{Code: ended(ctx, failedLLM)}
+		failed = &Failure{Code: ended(ctx, failedLLM)}
 	} else if a, err := llm.ParseAnalysis(reply.JSON, in); err != nil {
-		failed = &failure{Code: failedOutput}
+		failed = &Failure{Code: failedOutput}
 		var invalid llm.InvalidOutput
 		if errors.As(err, &invalid) {
 			failed.Problems = invalid
@@ -300,7 +325,7 @@ func (s *Service) call(ctx context.Context, log *slog.Logger, analysisID string,
 	} else {
 		result = &a
 		if a.Offer.Status == llm.OfferUnproven {
-			failed = &failure{Code: failedOutput, Problems: []content.Problem{{Code: "offer_unproven", Field: "intent.offer.evidence"}}}
+			failed = &Failure{Code: failedOutput, Problems: []content.Problem{{Code: "offer_unproven", Field: "intent.offer.evidence"}}}
 		}
 	}
 
@@ -310,7 +335,7 @@ func (s *Service) call(ctx context.Context, log *slog.Logger, analysisID string,
 	}
 	log.Info("analysis call ended", "analysis_id", analysisID, "status", status, "code", code, "ms", took.Milliseconds(),
 		"input_tokens", reply.InputTokens, "output_tokens", reply.OutputTokens)
-	if err := s.record(ctx, analysisID, status, failed, reply, took); err != nil {
+	if err := s.record(ctx, analysisID, status, failed, reply, took, 0); err != nil {
 		// The result is still good.
 		log.Error("cannot record the analysis", "analysis_id", analysisID, "error", err)
 	}
@@ -319,7 +344,7 @@ func (s *Service) call(ctx context.Context, log *slog.Logger, analysisID string,
 
 // record stores what a call cost, also if its result comes too late. The reason of
 // an earlier failure stays, because the marketer has already seen it.
-func (s *Service) record(ctx context.Context, analysisID, status string, failed *failure, reply llm.Reply, took time.Duration) error {
+func (s *Service) record(ctx context.Context, generationID, status string, failed *Failure, reply llm.Reply, took, firstText time.Duration) error {
 	ctx, cancel := afterwards(ctx)
 	defer cancel()
 	var reason []byte
@@ -332,9 +357,11 @@ func (s *Service) record(ctx context.Context, analysisID, status string, failed 
 	_, err := s.db.Exec(ctx, `
 		UPDATE llm_generations
 		SET status = CASE status WHEN 'running' THEN $2 ELSE status END, error = coalesce(error, $3),
-		    model = coalesce(nullif($4, ''), model), input_tokens = $5, output_tokens = $6, total_ms = $7
+		    model = coalesce(nullif($4, ''), model), input_tokens = $5, output_tokens = $6, total_ms = $7,
+		    first_text_ms = CASE WHEN $8 THEN $9::integer END
 		WHERE id = $1`,
-		analysisID, status, reason, reply.Model, reply.InputTokens, reply.OutputTokens, took.Milliseconds())
+		generationID, status, reason, reply.Model, reply.InputTokens, reply.OutputTokens, took.Milliseconds(),
+		firstText > 0, firstText.Milliseconds())
 	return err
 }
 
@@ -392,7 +419,7 @@ func (s *Service) store(ctx context.Context, campaignID, analysisID string, a ll
 		// The dialog is the one from above: it only changes together with the ID.
 		c.Dialog = dialog
 		if r != nil {
-			return c.enterReview(ctx, r)
+			return s.enterReview(ctx, c, r)
 		}
 		c.Status = NeedsInput
 		return c.save(ctx)
@@ -427,10 +454,10 @@ func (s *Service) fail(ctx context.Context, log *slog.Logger, campaignID, analys
 	}
 }
 
-// failStuck ends analyses that started longer ago than age. A campaign that is
-// locked is left for the next time, so it cannot block the others.
+// failStuck ends calls that started longer ago than age. A campaign that is locked is
+// left for the next time, so it cannot block the others.
 func (s *Service) failStuck(ctx context.Context, age time.Duration, code string) error {
-	tag, err := s.db.Exec(ctx, `
+	analyses, err := s.db.Exec(ctx, `
 		WITH stuck AS (
 			SELECT c.id, g.id AS analysis_id
 			FROM campaigns c JOIN llm_generations g ON g.id = c.current_analysis_id
@@ -445,8 +472,30 @@ func (s *Service) failStuck(ctx context.Context, age time.Duration, code string)
 	if err != nil {
 		return fmt.Errorf("fail stuck analyses: %w", err)
 	}
-	if n := tag.RowsAffected(); n > 0 {
-		s.log.Warn("analyses did not end", "count", n, "code", code)
+	// A text can end between the search and the lock. The update then sees its new
+	// row, which has no generation any more, and leaves it alone.
+	texts, err := s.db.Exec(ctx, `
+		WITH stuck AS (
+			SELECT g.id
+			FROM campaigns c
+			JOIN campaign_contents t ON t.campaign_id = c.id AND t.status = 'generating'
+			JOIN llm_generations g ON g.id = t.current_generation_id
+			WHERE c.status = 'review' AND g.started_at <= clock_timestamp() - make_interval(secs => $1)
+			FOR UPDATE OF c SKIP LOCKED
+		), failed AS (
+			UPDATE llm_generations g
+			SET status = 'failed', error = coalesce(g.error, jsonb_build_object('code', $2::text))
+			FROM stuck WHERE g.id = stuck.id
+		)
+		UPDATE campaign_contents t
+		SET status = CASE WHEN t.body IS NULL THEN 'incomplete' ELSE 'ready' END,
+		    current_generation_id = NULL, last_error = jsonb_build_object('code', $2::text)
+		FROM stuck WHERE t.current_generation_id = stuck.id AND t.status = 'generating'`, age.Seconds(), code)
+	if err != nil {
+		return fmt.Errorf("fail stuck texts: %w", err)
+	}
+	if n := analyses.RowsAffected() + texts.RowsAffected(); n > 0 {
+		s.log.Warn("calls did not end", "count", n, "code", code)
 	}
 	return nil
 }

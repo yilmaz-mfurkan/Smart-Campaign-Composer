@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/content"
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/segment"
@@ -16,6 +17,10 @@ type Edit struct {
 	Rule     jsontext.Value // a complete rule with its scope
 	Intent   jsontext.Value
 	Channels []string // empty: none
+
+	// The new text of one channel.
+	Channel string
+	Message jsontext.Value
 }
 
 var allChannels = []string{content.SMS, content.Email}
@@ -33,10 +38,15 @@ func (s *Service) Edit(ctx context.Context, campaignID string, version int, e Ed
 		}
 		c.Status = InReview
 		c.Version++
-		if rule.Equal(c.Rule) {
-			return c.save(ctx)
+		if !rule.Equal(c.Rule) {
+			err = c.setRule(ctx, rule)
+		} else {
+			err = c.save(ctx)
 		}
-		return c.setRule(ctx, rule)
+		if err != nil {
+			return err
+		}
+		return c.applyText(ctx, e)
 	})
 }
 
@@ -78,20 +88,76 @@ func (c *locked) apply(e Edit) (rule segment.Rule, err error) {
 		channels = allChannels
 	}
 	if channels != nil {
-		for i, channel := range channels {
-			if !slices.Contains(allChannels, channel) {
-				invalid = append(invalid, content.Problem{Code: "unknown_value", Field: "channels"})
-			} else if slices.Contains(channels[:i], channel) {
-				invalid = append(invalid, content.Problem{Code: "duplicate_value", Field: "channels"})
-			}
-		}
-		// Always in the same order.
-		c.Channels = slices.DeleteFunc(slices.Clone(allChannels), func(channel string) bool { return !slices.Contains(channels, channel) })
+		var problems []content.Problem
+		c.Channels, problems = parseChannels(channels)
+		invalid = append(invalid, problems...)
 	}
+	invalid = append(invalid, checkText(e)...)
 	if len(invalid) > 0 {
 		return rule, invalid
 	}
 	return rule, nil
+}
+
+// parseChannels checks a selection and returns it, always in the same order.
+func parseChannels(list []string) (channels []string, invalid []content.Problem) {
+	for i, channel := range list {
+		if !slices.Contains(allChannels, channel) {
+			invalid = append(invalid, content.Problem{Code: "unknown_value", Field: "channels"})
+		} else if slices.Contains(list[:i], channel) {
+			invalid = append(invalid, content.Problem{Code: "duplicate_value", Field: "channels"})
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(allChannels), func(channel string) bool { return !slices.Contains(list, channel) }), invalid
+}
+
+// applyText ends the generation of a channel that was switched off, and stores the
+// text of the edit. Only here, the rule and the intent are the new ones.
+func (c *locked) applyText(ctx context.Context, e Edit) error {
+	for i := range c.Texts {
+		t := &c.Texts[i]
+		if t.Status == Generating && !slices.Contains(c.Channels, t.Channel) {
+			c.stopText(t)
+			if err := c.saveText(ctx, t); err != nil {
+				return err
+			}
+		}
+	}
+	if e.Channel == "" {
+		return nil
+	}
+	t := c.text(e.Channel)
+	if t.Status == Generating {
+		return ErrGenerating
+	}
+	m, _ := content.ParseMessage(e.Channel, e.Message) // apply has checked it
+	if !t.exists() {
+		// An edit alone does not make a stale text current. A first text has nothing
+		// it could be stale against.
+		t.Basis = Basis{c.Rule, c.Intent}
+	}
+	t.Status, t.Message, t.Failure = Ready, &m, nil
+	return c.saveText(ctx, t)
+}
+
+// checkText checks only what cannot be stored. Everything else is a blocker that the
+// marketer sees in the review.
+func checkText(e Edit) (invalid []content.Problem) {
+	if e.Channel == "" && e.Message == nil {
+		return nil
+	}
+	if !slices.Contains(allChannels, e.Channel) {
+		return []content.Problem{{Code: "unknown_value", Field: "channel"}}
+	}
+	m, invalid := content.ParseMessage(e.Channel, e.Message)
+	for i := range invalid {
+		invalid[i].Field = e.Channel + "." + invalid[i].Field
+	}
+	// Postgres cannot store it.
+	if strings.ContainsRune(m.Subject+m.Body, 0) {
+		invalid = append(invalid, content.Problem{Code: "control_character", Field: e.Channel})
+	}
+	return invalid
 }
 
 // Refresh creates a new snapshot of the same rule, because customers change.

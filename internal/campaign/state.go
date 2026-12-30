@@ -30,6 +30,8 @@ var (
 	ErrApproved        = errors.New("the campaign is approved and cannot change")
 	ErrVersionConflict = errors.New("the campaign has another version")
 	ErrWrongStatus     = errors.New("not possible in this status of the campaign")
+	ErrGenerating      = errors.New("a text for this channel is being written")
+	ErrNotSelected     = errors.New("the channel is not selected")
 )
 
 // Campaign is a campaign before its approval.
@@ -46,6 +48,7 @@ type Campaign struct {
 	AnalysisID  string
 	Failure     string // why the analysis failed, only in AnalysisFailed
 	SnapshotID  int64
+	Texts       []Text // always SMS, then email
 }
 
 // Notes are what the marketer should know about the rule on the screen.
@@ -107,14 +110,21 @@ func read(ctx context.Context, db queryer, id, locking string) (Campaign, error)
 	if err != nil {
 		return Campaign{}, fmt.Errorf("read campaign: %w", err)
 	}
-	return c, nil
+	// With the lock, nobody can change the texts in between.
+	c.Texts, err = readTexts(ctx, db, id)
+	return c, err
 }
 
 // locked is a campaign whose row is locked by a transaction. Only lock returns
 // one, so there is no way to store a campaign or a snapshot without the lock.
 type locked struct {
 	Campaign
-	tx pgx.Tx
+	tx       pgx.Tx
+	audience Audience // of the snapshot that this transaction created
+
+	// What happens after the commit.
+	start []writing
+	stop  []string // the generations that nobody waits for any more
 }
 
 // lock waits for the row and reads what the transaction before has committed.
@@ -123,7 +133,7 @@ func lock(ctx context.Context, tx pgx.Tx, id string) (*locked, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &locked{c, tx}, nil
+	return &locked{Campaign: c, tx: tx}, nil
 }
 
 // check refuses a request for another version or status. Every request carries the
@@ -181,12 +191,24 @@ func (c *locked) save(ctx context.Context) error {
 	return nil
 }
 
-// enterReview takes over what the questions led to.
-func (c *locked) enterReview(ctx context.Context, r *Resolution) error {
+// enterReview takes over what the questions led to, and starts writing for every
+// channel that somebody can receive.
+func (s *Service) enterReview(ctx context.Context, c *locked, r *Resolution) error {
 	c.Status = InReview
 	c.Intent, c.Channels = r.Intent, r.Channels
 	c.Dialog.Result = &Result{OfferPercent: r.Intent.OfferPercent, Evidence: r.Evidence, Assumptions: r.Assumptions}
-	return c.setRule(ctx, r.Rule)
+	if err := c.setRule(ctx, r.Rule); err != nil {
+		return err
+	}
+	for _, channel := range c.Channels {
+		if c.audience.eligible(channel) == 0 {
+			continue
+		}
+		if err := s.beginText(ctx, c, c.text(channel), false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // setRule changes the rule and creates its snapshot. The campaign must be complete,
@@ -211,6 +233,6 @@ func (c *locked) snapshot(ctx context.Context) error {
 		return fmt.Errorf("create snapshot: %w", err)
 	}
 	s, err := storeSnapshot(ctx, c.tx, c.ID, c.Rule, c.RuleVersion, reference)
-	c.SnapshotID = s.ID
+	c.SnapshotID, c.audience = s.ID, s.Audience
 	return err
 }

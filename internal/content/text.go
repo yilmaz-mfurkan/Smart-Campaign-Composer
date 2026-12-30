@@ -3,6 +3,7 @@
 package content
 
 import (
+	"encoding/json/v2"
 	"html"
 	"regexp"
 	"strings"
@@ -22,6 +23,50 @@ const (
 type Message struct {
 	Subject string // only for email
 	Body    string
+}
+
+// messageJSON is a message with only the parts its channel has.
+type messageJSON struct {
+	Subject *string `json:"subject,omitzero"`
+	Body    *string `json:"body"`
+}
+
+// JSON returns the message for ParseMessage.
+func (m Message) JSON(channel string) ([]byte, error) {
+	out := messageJSON{Body: &m.Body}
+	if channel == Email {
+		out.Subject = &m.Subject
+	}
+	return json.Marshal(out)
+}
+
+// ParseMessage reads a message of the LLM or of a request. An email needs both
+// parts, and an SMS has no subject. Whether the text may be used is decided by the
+// checks below.
+func ParseMessage(channel string, data []byte) (Message, []Problem) {
+	var in messageJSON
+	if err := json.Unmarshal(data, &in, json.RejectUnknownMembers(true)); err != nil {
+		return Message{}, []Problem{{Code: "invalid_json", Field: "text"}}
+	}
+	var m Message
+	var problems []Problem
+	switch {
+	case channel == Email && in.Subject == nil:
+		problems = append(problems, Problem{Code: "missing_value", Field: "subject"})
+	case channel == Email:
+		m.Subject = *in.Subject
+	case in.Subject != nil:
+		return Message{}, []Problem{{Code: "invalid_json", Field: "text"}}
+	}
+	if in.Body == nil {
+		problems = append(problems, Problem{Code: "missing_value", Field: "body"})
+	} else {
+		m.Body = *in.Body
+	}
+	if len(problems) > 0 {
+		return Message{}, problems
+	}
+	return m, nil
 }
 
 // Customer has the values a message can contain.
