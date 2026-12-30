@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** The whole way of a campaign works in the browser, from the brief to the last message, with the mock LLM and with Claude. Claude was only tested against a local server that imitates it, never against the real API. Not built yet: the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** The whole way of a campaign works in the browser, from the brief to the last message, with the mock LLM and with Claude. The automated tests use a local server that imitates Claude. Three briefs were also run by hand with the real Claude Haiku 5.5 ([results](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)). Not built yet: the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -1217,7 +1217,7 @@ Scenarios about approval, content and the LLM are added together with those part
 
 ### LLM evaluation
 
-> **Not done.** This is the plan, kept for later. No brief was run against a real model, and the thresholds were never set.
+> **Not done.** This is the plan, kept for later. Only three briefs were run against a real model, by hand and without scoring ([results](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)). The thresholds were never set.
 
 `make eval` would run against real Claude and not be part of `make test`. The pass thresholds are committed before the first real run.
 
@@ -1313,8 +1313,8 @@ The time was limited, so these were cut. The core flow comes first.
 | Not done | What this means |
 |---|---|
 | **Evaluation with real Claude** (`make eval`) | Nobody has measured how often a model understands a brief wrongly, misses an offer or follows an injected instruction. The guarantees in the code hold for every model output, and the marketer reviews the rest. The plan is in [LLM evaluation](#llm-evaluation) |
-| **Choice of the model by measurement** | Claude Haiku 5.5 with medium effort is the default because of its price. Nobody has measured whether it understands briefs well enough, or how much better a larger model would be. `CLAUDE_MODEL` changes it ([decision 15](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)) |
-| **Test against the real Claude API** | The tests use a local server that checks requests against the documentation. It cannot prove that the real API accepts the schemas |
+| **Choice of the model by measurement** | Claude Haiku 5.5 with medium effort is the default because of its price. It handled three briefs in a test by hand, which is too little to say whether it understands briefs well enough. No other model was tried. `CLAUDE_MODEL` changes it ([decision 15](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)) |
+| **Automated test against the real Claude API** | The tests use a local server that checks requests against the documentation. The real API accepted the schemas in a test by hand, on commit `86fd624`. A later change of a schema or of the API would not be noticed |
 | **Load test** (`make loadtest`) | The rate limit is tested with 3 workers. Throughput, limiter contention and query plans with 200,000 messages are not measured |
 | **Metrics** (`/metrics`) | There are only structured logs and the tables `message_attempts` and `llm_generations` |
 | **Contract tests** | No test compares the responses with `api/openapi.yaml`. They can drift apart without a failing test. Only the types of the frontend are compared with it |
@@ -1322,4 +1322,4 @@ The time was limited, so these were cut. The core flow comes first.
 
 **Dropped:** the campaign does not store whether a person edited a text. The UI asks every time before a new text replaces an existing one.
 
-**Open:** whether structured output from Claude streams smoothly enough for short SMS text. It is checked with the live text.
+**Answered:** structured output from Claude Haiku 5.5 does not stream gradually enough for a short SMS. A text took 4 to 5 seconds, and the first piece of an SMS arrived 50 milliseconds before its end. Live text would show an SMS practically at once, after the same wait as now.

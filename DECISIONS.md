@@ -301,6 +301,16 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 **The model was chosen for its cost and was not measured**, because the evaluation was cut. The owner pays for the calls. Per token, Haiku costs a fortieth of Opus 5.6 and a twentieth of Sonnet 5.6. We do not know whether it understands briefs well enough, or how much better a larger model would be.
 
+**What a test by hand showed.** The owner ran three briefs with the real `claude-haiku-5-5`, on commit `86fd624`. The API accepted our schemas. The eight calls used 16,655 input and 4,916 output tokens, about 0.4 cents together. A text took 4 to 5 seconds.
+
+| Brief | Result |
+|---|---|
+| The cart example | Abandoned cart, İstanbul and 30%, without a question. The first analysis had a percentage in the message goal. It was rejected, and the corrective call fixed it |
+| Women over 25 in Bursa | Bursa and 20%. Both other criteria were listed as unsupported |
+| "çok harcayan" and "yüzde elliye varan" | A question about the spending, and the offer was marked as unclear |
+
+Two things in the output were wrong, and each got a rule in the prompt. The message goal described the audience, also with criteria that are not used. And the SMS said "sen" while the email said "siz". The new rules were not tried with the real model yet. Three briefs show that the way works, not how often the model is wrong.
+
 **Why this is acceptable:** The guarantees do not depend on the model. Its output is validated, an offer needs proof from the brief, and a person approves the audience and the texts. A weaker model can cause more questions, more corrective calls and more wrong proposals, and the marketer has to notice the last ones.
 
 **What we checked in the documentation**, compared with Opus 5.6:
