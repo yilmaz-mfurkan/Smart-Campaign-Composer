@@ -672,7 +672,6 @@ erDiagram
         jsonb rule
         int rule_version
         jsonb intent
-        int intent_version
         text_array channels
         jsonb dialog "questions, answers, assumptions"
         uuid current_analysis_id
@@ -690,9 +689,7 @@ erDiagram
         text body
         uuid current_generation_id
         jsonb based_on_rule
-        int based_on_rule_version
         jsonb based_on_intent
-        int based_on_intent_version
         jsonb last_error
     }
     llm_generations {
