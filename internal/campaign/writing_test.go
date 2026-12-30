@@ -459,6 +459,33 @@ func TestNewerTextWins(t *testing.T) {
 	}
 }
 
+// The old text ends first, while the newer one is still being written.
+func TestOldTextDoesNotReplaceARunningOne(t *testing.T) {
+	t.Parallel()
+	for kind, result := range map[string]textStep{"valid": writes(goodSMS), "wrong": writes(wrongSMS), "error": breaks("")} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			first, finishFirst := late(result)
+			second, finishSecond := late(writes(`{"body":"Yeni metin, %20 indirim"}`))
+			s := newReview(t, first, second)
+			s.waitForTexts(1)
+			s.mustGenerate(1, "sms", false)
+			s.waitForTexts(2)
+			close(finishFirst)
+			testdb.WaitFor(t, "the end of the old call", func() bool {
+				return strings.Contains(s.logs.String(), "text discarded") || s.text("sms").Status != Generating || len(s.llm.written()) > 2
+			})
+			if got := s.text("sms"); got.Status != Generating || got.Message != nil {
+				t.Errorf("the old text ended the new one: got %+v", got)
+			}
+			close(finishSecond)
+			if got := s.waitText("sms", Ready); got.body() != "Yeni metin, %20 indirim" {
+				t.Errorf("got %q", got.body())
+			}
+		})
+	}
+}
+
 func TestTimeLimitOfAText(t *testing.T) {
 	t.Parallel()
 	s := newReview(t, writes(goodSMS))

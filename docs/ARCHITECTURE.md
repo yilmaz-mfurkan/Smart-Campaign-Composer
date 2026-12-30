@@ -1169,6 +1169,7 @@ Scenarios about approval, content and the LLM are added together with those part
 | Same key, two different payloads at the same time | One `202`, one `422` |
 | Go HTTP client loses a reused connection | One attempt produces one request |
 | Old generation finishes after a new one, after a manual edit or after its time limit | The new content is kept, and no corrective call follows |
+| Old generation finishes while a newer one is still running | It is discarded, and the newer one continues |
 | The rule changes while a text is being written | The text is stored with the rule from its start, so it is stale |
 | A channel is switched off while its text is being written | The call ends. The earlier text stays |
 | API stopped while a text is being written | The process ends within 4 seconds. The text is `incomplete` with `interrupted`, and no call after the restart |
