@@ -288,8 +288,10 @@ The UI always shows which one is active. The key is passed to the SDK explicitly
 
 The mock is a small keyword-based parser. It returns **raw JSON** and streams it in chunks, so it goes through the same parsing and validation as Claude. It cannot know what it failed to understand, therefore:
 
-- A brief that exactly matches a bundled unambiguous example continues directly. The backend makes this comparison.
-- Any other brief produces a normal `questions` entry listing what was understood and asking for confirmation.
+- A brief that exactly matches one of the three bundled examples is not confirmed. The backend makes this comparison (`llm.IsExample`).
+- For any other brief, the backend asks for confirmation of what was understood.
+
+**The examples** are in `internal/llm/examples.go` and nowhere else. The UI will get them from `GET /config` (planned). One of them says "recently" and leads to a question, the other two continue directly.
 
 New phrases are added to the mock only when a bundled example or a test needs them.
 

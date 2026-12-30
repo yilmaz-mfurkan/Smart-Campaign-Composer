@@ -1,6 +1,9 @@
 package segment
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestCityNames(t *testing.T) {
 	tests := map[string]string{
@@ -40,6 +43,19 @@ func TestProvincesAreComplete(t *testing.T) {
 	for _, p := range provinces {
 		if got, _ := findCity(p); got != p {
 			t.Errorf("%q is found as %q", p, got)
+		}
+	}
+}
+
+func TestCitiesInAText(t *testing.T) {
+	for text, want := range map[string][]string{
+		"Customers in Ankara and İzmir":            {"Ankara", "İzmir"},
+		"İZMİR'de ve ankara'da yaşayanlar":         {"Ankara", "İzmir"},
+		"Müşterilere karşılama mesajı, avantajlar": nil, // not Muş, Kars or Van
+		"Vandaki müşteriler":                       {"Van"},
+	} {
+		if got := Cities(text); !slices.Equal(got, want) {
+			t.Errorf("%q: got %q, want %q", text, got, want)
 		}
 	}
 }

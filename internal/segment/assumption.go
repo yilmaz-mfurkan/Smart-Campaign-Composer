@@ -95,3 +95,14 @@ func mentionsCity(text, name string) bool {
 	word := regexp.MustCompile(`(?:^|[^\p{L}])` + regexp.QuoteMeta(cityKey(name)) + `(?:[dt][ae](?:n|ki\p{L}*)?|l[iu]\p{L}*)?(?:[^\p{L}]|$)`)
 	return word.MatchString(text)
 }
+
+// Cities returns the cities a text mentions, sorted as in the list of provinces.
+func Cities(text string) (cities []string) {
+	text = cityKey(text)
+	for _, name := range provinces {
+		if mentionsCity(text, name) {
+			cities = append(cities, name)
+		}
+	}
+	return cities
+}
