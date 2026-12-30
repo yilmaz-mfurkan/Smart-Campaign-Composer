@@ -158,6 +158,8 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 
 **Why:** The guarantee does not depend on the frontend being free of bugs. The same comparison makes repeated approvals safe: an identical payload returns the original result, a different one is a conflict.
 
+**One database state:** The number of all customers, the matched customers and the stored members come from a single SQL statement. Separate statements would each see the newest data, so a customer who signs up in between could be a member without being counted. The number of all customers is stored as well, because the share of a large audience must describe the same moment as the audience.
+
 **Trade-off:** Snapshots cost storage, and the audience can be up to 15 minutes old at approval. The period is configurable.
 
 ### 9. The rule is a flat list, and "everyone" needs a human
@@ -175,6 +177,25 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 > The LLM can propose an audience, but it cannot grant permission to send widely.
 
 **Trade-off:** "In Ankara *or* spent over 5,000 TL" cannot be expressed. The system says so and suggests two campaigns. A list of all cities would still reach everyone, so audiences above 50% of customers need explicit acknowledgement.
+
+### 23. Rules are exact, and an invalid rule selects nobody
+
+**Decision:** A rule can only be created by validation. Everything that is not exactly right is rejected instead of guessed.
+
+| Question | Decision | Why |
+|---|---|---|
+| A Go value that was never validated | It has neither conditions nor a scope, and building SQL from it is an error | Go creates such a value without an error, for example when an earlier error is ignored. "No conditions" must never be read as "everyone" |
+| City names | A fixed list of the 81 provinces. Accents and the difference between `İ`, `I`, `ı` and `i` are ignored | "Istanbul" typed on an English keyboard means İstanbul, but the Turkish lower case of it is "ıstanbul" |
+| Unknown cities | Rejected | A misspelled city would look like a city without customers |
+| Money | Whole kuruş in Go (`int64`), `numeric` in Postgres. The digits are read from the JSON text | A floating point number cannot hold 0.10 exactly. A customer who spent exactly the limit could be missed |
+| More than two decimals | Rejected, not rounded | Rounding would change the limit without telling the marketer |
+| The same condition twice | Rejected | "In İstanbul" and "in Ankara" joined with AND selects nobody. Joining them with OR would be a guess |
+| "Spent at least 0 TL" | Rejected | It is true for everybody, so it would be `ALL_CUSTOMERS` without the marketer choosing it |
+| "The last N days" | N times 24 hours before the reference time, from 1 to 3,650 days | Independent of time zones |
+
+**Alternative for cities:** Comparing with the cities that exist in the database. A new province would work without a change, but the result of validation would depend on the data, and "no customers there" could not be told apart from a typing error.
+
+**Trade-off:** Districts such as Kadıköy and cities in other countries are not supported.
 
 ## LLM
 
@@ -318,11 +339,13 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 
 ### 21. Go with few dependencies
 
-**Decision:** Go with the standard `net/http`, `pgx` with handwritten SQL, `goose`, the official Anthropic SDK, the Prometheus client and `slog`. `kin-openapi` is used only in tests. The frontend uses Vue.
+**Decision:** Go with the standard `net/http`, `pgx` with handwritten SQL, `goose`, the official Anthropic SDK, the Prometheus client and `slog`. `golang.org/x/text` normalizes Unicode. `kin-openapi` is used only in tests. The frontend uses Vue.
 
 **Why Go instead of PHP:** Concurrent workers, rate limiting and streaming are the core of the problem and fit Go well. We also have earlier Go experience and none with PHP.
 
 **Why handwritten SQL:** Claiming and rate limiting depend on exact locking behaviour. An ORM would hide the part that most needs review.
+
+**JSON:** Untrusted JSON is read with `encoding/json/v2` from the standard library. The older package accepts keys in the wrong case, lets the last of two equal keys win and can ignore text after the value.
 
 **Trade-off:** More code for simple queries.
 
