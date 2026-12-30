@@ -6,6 +6,7 @@ import (
 	"html"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -87,6 +88,9 @@ func CheckText(channel string, m Message) (problems []Problem) {
 			problems = append(problems, Problem{Code: "content_missing", Field: f.Name})
 			continue
 		}
+		if hasControlCharacter(f.Text) {
+			problems = append(problems, Problem{Code: "control_character", Field: f.Name})
+		}
 		// Any brace is a problem. A customer should never read "{first_name}", and
 		// a brace on purpose is unlikely in a message.
 		if found := leftover.FindAllString(knownVariable.ReplaceAllString(f.Text, " "), -1); len(found) > 0 {
@@ -97,6 +101,14 @@ func CheckText(channel string, m Message) (problems []Problem) {
 		problems = append(problems, Problem{Code: "subject_not_one_line", Field: "email.subject"})
 	}
 	return problems
+}
+
+// hasControlCharacter finds characters nobody can see or type. Postgres cannot
+// store a null character, and the marketer would get a server error.
+func hasControlCharacter(text string) bool {
+	return strings.ContainsFunc(text, func(r rune) bool {
+		return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t'
+	})
 }
 
 // Field is one text of a channel. Its limit applies to the personalized text.

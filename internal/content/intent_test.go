@@ -57,6 +57,8 @@ func TestParseIntent(t *testing.T) {
 		"unknown language":      {replace(`"tr"`, `"xx"`), "unknown_value in intent.language"},
 		"blank goal":            {replace("Sepette kalan ürünleri hatırlat", " "), "missing_value in intent.message_goal"},
 		"goal too long":         {replace("Sepette kalan ürünleri hatırlat", longest+"x"), "too_long in intent.message_goal"},
+		"null in the goal":      {replace("Sepette kalan", `Sepette\u0000kalan`), "control_character in intent.message_goal"},
+		"null in the quote":     {replace("%30 indirim", `%30\u0000`), "control_character in intent.offer.evidence"},
 		"quote too long":        {replace("%30 indirim", longest+"x"), "too_long in intent.offer.evidence"},
 	} {
 		intent, _, err := ParseIntent([]byte(tt.data))

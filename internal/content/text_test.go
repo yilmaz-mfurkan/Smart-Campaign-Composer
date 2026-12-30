@@ -91,6 +91,9 @@ func TestCheckText(t *testing.T) {
 		{"too many braces", SMS, Message{Body: "{{{first_name}}}"}, []string{"unknown_variable sms.body"}},
 		{"in the subject", Email, Message{Subject: "}", Body: "a"}, []string{"unknown_variable email.subject"}},
 		{"line break after the subject", Email, Message{Subject: "a\n", Body: "a"}, []string{"subject_not_one_line email.subject"}},
+		{"null character", SMS, Message{Body: "a\x00b"}, []string{"control_character sms.body"}},
+		{"control character in the subject", Email, Message{Subject: "a\x1b", Body: "a"}, []string{"control_character email.subject"}},
+		{"line breaks and tabs", Email, Message{Subject: "a", Body: "a\r\n\tb"}, nil},
 		{"subject with two lines", Email, Message{Subject: "a\nb", Body: "a"}, []string{"subject_not_one_line email.subject"}},
 	}
 	for _, tt := range tests {

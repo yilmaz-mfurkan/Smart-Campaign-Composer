@@ -77,6 +77,9 @@ func ParseIntent(data []byte) (intent Intent, quote string, err error) {
 		if intent.OfferPercent < 1 || intent.OfferPercent > 100 {
 			report("out_of_range", "offer.value", map[string]any{"min": 1, "max": 100})
 		}
+		if hasControlCharacter(quote) {
+			report("control_character", "offer.evidence", nil)
+		}
 		if Length(quote) > maxQuote {
 			report("too_long", "offer.evidence", map[string]any{"limit": maxQuote})
 		}
@@ -88,6 +91,9 @@ func ParseIntent(data []byte) (intent Intent, quote string, err error) {
 	}
 	if !slices.Contains(languages, intent.Language) {
 		report("unknown_value", "language", map[string]any{"allowed": languages})
+	}
+	if hasControlCharacter(in.MessageGoal) {
+		report("control_character", "message_goal", nil)
 	}
 	if intent.MessageGoal == "" {
 		report("missing_value", "message_goal", nil)

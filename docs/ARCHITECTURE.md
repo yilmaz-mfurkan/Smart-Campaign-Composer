@@ -322,6 +322,7 @@ The number of all customers, the counts and the members come from **one SQL stat
 | At most 80 characters after personalization, for every recipient | Email subject |
 | At most 5,000 characters after personalization, for every recipient | Email body |
 | One line | Email subject |
+| No control characters except line breaks and tabs. Postgres cannot store a null character | All text, `message_goal` and `evidence` |
 | Only `{{first_name}}`, `{{last_name}}` and `{{city}}`. Any other `{` or `}` is an error | All text |
 | Percentages match the confirmed offer | LLM output: one corrective call. Manual edits: warning only |
 | No links or phone numbers | LLM output: one corrective call |
@@ -395,7 +396,7 @@ The API computes whether a campaign can be approved. The UI only displays the re
 
 | Blocker | Cause |
 |---|---|
-| `content_missing`, `content_too_long`, `unknown_variable`, `subject_not_one_line` | Content of a selected channel is not valid |
+| `content_missing`, `content_too_long`, `unknown_variable`, `control_character`, `subject_not_one_line` | Content of a selected channel is not valid |
 | `content_stale` | The rule or intent has other values than the ones the text was written for |
 | `generation_in_progress` | A selected channel is still being generated |
 | `no_channel_selected` | No channel is enabled |
