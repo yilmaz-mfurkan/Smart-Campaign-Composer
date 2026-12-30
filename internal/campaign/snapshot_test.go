@@ -267,3 +267,52 @@ func TestSnapshotsDuringSignups(t *testing.T) {
 		}
 	}
 }
+
+// The number of matched customers stays the same here, but not the people.
+func TestCompareSnapshots(t *testing.T) {
+	c := newTestCampaign(t)
+	ctx := context.Background()
+	before := c.mustCreate(ankara(t))
+	c.exec(`UPDATE customers SET city = 'Bursa' WHERE id IN (1, 2)`)
+	c.exec(`UPDATE customers SET city = 'Ankara' WHERE id IN (7, 8)`)
+	// Consent changes the counts per channel, but not who matches.
+	c.exec(`UPDATE customers SET sms_consent = false`)
+	after := c.mustCreate(ankara(t))
+	empty := c.mustCreate(rule(t, segment.Segment, `[{"type":"city","in":["Van"]}]`))
+
+	tests := []struct {
+		name           string
+		from, to       Snapshot
+		added, removed int
+	}{
+		{"same size, other people", before, after, 2, 2},
+		{"the other direction", after, before, 2, 2},
+		{"no change", after, after, 0, 0},
+		{"from nobody", empty, after, 6, 0},
+		{"to nobody", before, empty, 0, 6},
+	}
+	for _, tt := range tests {
+		added, removed, err := CompareSnapshots(ctx, c.db, tt.from.ID, tt.to.ID)
+		if err != nil || added != tt.added || removed != tt.removed {
+			t.Errorf("%s: got +%d -%d, error %v, want +%d -%d", tt.name, added, removed, err, tt.added, tt.removed)
+		}
+	}
+}
+
+func TestSnapshotExpiry(t *testing.T) {
+	s := Snapshot{ReferenceTime: reference}
+	for age, want := range map[time.Duration]bool{
+		0:                                false,
+		15*time.Minute - time.Nanosecond: false,
+		15 * time.Minute:                 true,
+		24 * time.Hour:                   true,
+	} {
+		if got := s.Expired(reference.Add(age)); got != want {
+			t.Errorf("after %v: expired = %v, want %v", age, got, want)
+		}
+	}
+	// A snapshot that was never created cannot be approved either.
+	if !(Snapshot{}).Expired(reference) {
+		t.Error("an empty snapshot is not expired")
+	}
+}

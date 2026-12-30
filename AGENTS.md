@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phase 1 (foundation) is complete, phase 2 (mock provider) is complete, phase 3 (delivery) is complete. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
+**Current state: phases 1 (foundation), 2 (mock provider) and 3 (delivery) are complete. Phase 4a (audience rules and snapshots) is built and waits for review, 4b (content rules) is not started. Nothing uses the audience code yet. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
 
 ## Read first
 
@@ -61,6 +61,9 @@ Breaking one of these is a bug even if all tests pass.
 - `len(s)` counts bytes in Go. Normalize to NFC and count code points.
 - Go's HTTP client can silently resend requests that carry an `Idempotency-Key`. This must stay disabled in the provider client.
 - Do not use SQL `now()` in segment queries. Pass the reference time. Limiter and lease queries do use the database clock.
+- `segment.Rule{}` is not "all customers". A rule that cannot be turned into SQL is an error. Never leave a condition out, because that makes the audience larger.
+- Money is whole kuruş in Go and `numeric` in Postgres, never a float.
+- Two statements in one transaction can see different data. Counts and members of a snapshot must come from one statement.
 - Do not hold a database connection or transaction while waiting or during an HTTP call.
 - Do not put the permit query and the claim in one transaction.
 - A cancelled context also cancels the cleanup. Store results and give permits back with `cleanUp`, which has its own time limit. Steps that share one time limit must run at the same time, or a blocked one uses up the time of the others.

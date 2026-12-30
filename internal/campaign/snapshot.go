@@ -11,6 +11,9 @@ import (
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/segment"
 )
 
+// snapshotValidity is how long an audience may be used for an approval.
+const snapshotValidity = 15 * time.Minute
+
 // Audience is the size of an audience at one moment.
 type Audience struct {
 	Customers int // everybody, whether they match or not
@@ -97,4 +100,24 @@ func CreateSnapshot(ctx context.Context, tx pgx.Tx, campaignID string, rule segm
 		return Snapshot{}, fmt.Errorf("make snapshot current: %w", err)
 	}
 	return s, nil
+}
+
+// CompareSnapshots returns how many customers are only in the new snapshot and
+// how many are only in the old one.
+func CompareSnapshots(ctx context.Context, db queryer, oldID, newID int64) (added, removed int, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE o.customer_id IS NULL), count(*) FILTER (WHERE n.customer_id IS NULL)
+		FROM (SELECT customer_id FROM snapshot_members WHERE snapshot_id = $1) o
+		FULL JOIN (SELECT customer_id FROM snapshot_members WHERE snapshot_id = $2) n USING (customer_id)`,
+		oldID, newID).Scan(&added, &removed)
+	if err != nil {
+		return 0, 0, fmt.Errorf("compare snapshots: %w", err)
+	}
+	return added, removed, nil
+}
+
+// Expired says whether the snapshot is too old to be approved. Its age counts from
+// the reference time, because that is the moment the audience describes.
+func (s Snapshot) Expired(now time.Time) bool {
+	return now.Sub(s.ReferenceTime) >= snapshotValidity
 }

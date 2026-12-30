@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** Built so far: the delivery of approved messages ([8](#8-delivery)), the mock provider ([9](#9-mock-provider)), the database schema and seed data ([10](#10-database-schema)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** Built so far: audience rules and snapshots ([5](#5-audience)), the delivery of approved messages ([8](#8-delivery)), the mock provider ([9](#9-mock-provider)), the database schema and seed data ([10](#10-database-schema)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -310,8 +310,8 @@ A snapshot stores the exact customers matching the rule, their personalization v
 
 The number of all customers, the counts and the members come from **one SQL statement**, so they describe the same state of the database even while customers change. If a matched customer is deleted at that moment, the snapshot fails as a whole and can be repeated.
 
-- Changing the rule creates a new snapshot.
-- A snapshot is valid for 15 minutes **before** approval. After that it must be refreshed, the difference is shown (for example `+12 / -8`), and the marketer approves again.
+- Changing the rule creates a new snapshot. This is planned with the campaign API.
+- A snapshot is valid for 15 minutes **before** approval, counted from its reference time. After exactly 15 minutes it must be refreshed, the difference is shown (for example `+12 / -8` matched customers), and the marketer approves again.
 - After approval the list is fixed. Consent and destination checks can only make it smaller.
 
 ## 6. Content rules
@@ -924,6 +924,9 @@ Scenarios about approval, content and the LLM are added together with those part
 | `429` or open circuit while another worker is claiming | Nothing is sent. The message returns to the queue and uses no retry budget |
 | Late result from before the circuit opened | The message is updated, the circuit is not |
 | Test permit with nothing to send | The next request can be the test immediately |
+| A rule that was never validated (`Rule{}`), also if the error is ignored | Nobody is selected, and no snapshot is stored |
+| Customers change while a snapshot is created | All counts and members describe the state before the change |
+| Spending of exactly the limit, one kuruş less and one kuruş more | Exactly the limit is included |
 | Consent withdrawn or destination changed after approval | `skipped`, and the provider receives no request |
 | Consent withdrawn after an ambiguous attempt | No second request. The message ends as `unknown` with reason `no_consent` |
 | Retry deadline passed, periodic check not run yet | The message is not claimed |
@@ -970,7 +973,7 @@ Scenarios about approval, content and the LLM are added together with those part
 ```text
 cmd/                api, worker, setup, provider, eval
 internal/
-  campaign/         states, versions, snapshots, approval, blockers
+  campaign/         snapshots. Planned: states, versions, approval, blockers
   segment/          rule validation and SQL building
   content/          limits, variables, offer checks
   llm/              shared interface, Claude client, mock
