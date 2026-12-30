@@ -150,7 +150,7 @@ func offerOf(in AnalysisInput) object {
 		values := []int{}
 		for _, a := range at {
 			digits := strings.Trim(strings.ToLower(text[a[0]:a[1]]), "% yüzdepercnt")
-			if n, err := strconv.Atoi(digits); err == nil && n >= 1 && n <= 100 && !slices.Contains(values, n) && len(values) < maxOptions {
+			if n, err := strconv.Atoi(digits); err == nil && n >= 1 && n <= 100 && !slices.Contains(values, n) {
 				values = append(values, n)
 			}
 		}
@@ -161,7 +161,7 @@ func offerOf(in AnalysisInput) object {
 		if len(values) == 1 {
 			return object{"type": "percent", "value": values[0], "evidence": quote}, true
 		}
-		return object{"type": "unclear", "values": values, "evidence": quote}, true
+		return object{"type": "unclear", "evidence": quote}, true
 	})
 	if !ok {
 		return object{"type": "none"}

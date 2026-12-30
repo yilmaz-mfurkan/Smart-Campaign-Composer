@@ -102,8 +102,10 @@ func TestInvalidAnalysis(t *testing.T) {
 		"unsupported without text":            {replace(t, "kadın müşterilere", ""), "missing_value in unsupported[0]"},
 		"unknown tone":                        {replace(t, "friendly", "rude"), "unknown_value in intent.tone"},
 		"offer in the goal":                   {replace(t, "Sepeti hatırlat", "%50'ye varan indirimi duyur"), "percentage_not_allowed in intent.message_goal"},
-		"unclear offer, unknown field":        {replace(t, offer30, `{"type":"unclear","values":[50],"evidence":"x","flat":true}`), "invalid_json in intent.offer"},
-		"unclear offer, impossible value":     {replace(t, offer30, `{"type":"unclear","values":[500],"evidence":"x"}`), "out_of_range in intent.offer.values"},
+		"unclear offer, unknown field":        {replace(t, offer30, `{"type":"unclear","evidence":"x","flat":true}`), "invalid_json in intent.offer"},
+		"unclear offer with a number":         {replace(t, offer30, `{"type":"unclear","values":[90],"evidence":"%30"}`), "invalid_json in intent.offer"},
+		"unclear offer, no quote":             {replace(t, offer30, `{"type":"unclear"}`), "missing_value in intent.offer.evidence"},
+		"unclear offer, long quote":           {replace(t, offer30, `{"type":"unclear","evidence":"`+strings.Repeat("ş", 201)+`"}`), "too_long in intent.offer.evidence"},
 	} {
 		a, err := ParseAnalysis([]byte(tt.data), AnalysisInput{Brief: brief})
 		var invalid InvalidOutput
@@ -117,7 +119,7 @@ func TestInvalidAnalysis(t *testing.T) {
 }
 
 func TestOfferCertainty(t *testing.T) {
-	unclear := `{"type":"unclear","values":[50],"evidence":"yüzde elliye varan"}`
+	unclear := `{"type":"unclear","evidence":"yüzde elliye varan"}`
 	percent := func(value, quote string) string {
 		return `{"type":"percent","value":` + value + `,"evidence":"` + quote + `"}`
 	}
@@ -134,6 +136,20 @@ func TestOfferCertainty(t *testing.T) {
 			Offer{Status: OfferUnclear, Quote: "yüzde elliye varan", Source: "brief", Values: []int{50}}},
 		{"limit cut off", percent("50", "%50"), AnalysisInput{Brief: "%50'ye varan indirim"},
 			Offer{Status: OfferUnclear, Quote: "%50", Source: "brief", Values: []int{50}}},
+		{"limit with another number", percent("90", "%20'ye varan"), AnalysisInput{Brief: "İstanbul'da %20'ye varan indirim"},
+			Offer{Status: OfferUnclear, Quote: "%20'ye varan", Source: "brief", Values: []int{20}}},
+		{"range", percent("20", "%20-30"), AnalysisInput{Brief: "%20-30 indirim"},
+			Offer{Status: OfferUnclear, Quote: "%20-30", Source: "brief", Values: []int{20, 30}}},
+		{"quote with a line break", `{"type":"unclear","evidence":"%20'ye\nvaran"}`, AnalysisInput{Brief: "Sepette %20'ye\nvaran indirim"},
+			Offer{Status: OfferUnclear, Quote: "%20'ye\nvaran", Source: "brief", Values: []int{20}}},
+		// Real words of the marketer, but no number that is certain.
+		{"not readable", percent("2", "yüzde iki buçuk"), AnalysisInput{Brief: "yüzde iki buçuk indirim"},
+			Offer{Status: OfferUnclear, Quote: "yüzde iki buçuk", Source: "brief"}},
+		{"too many to choose from", `{"type":"unclear","evidence":"%10, %20, %30, %40"}`, AnalysisInput{Brief: "%10, %20, %30, %40"},
+			Offer{Status: OfferUnclear, Quote: "%10, %20, %30, %40", Source: "brief"}},
+		// The city says nothing about the offer, even if it is in the brief.
+		{"unclear, quote without a percentage", `{"type":"unclear","evidence":"İstanbul"}`, AnalysisInput{Brief: "İstanbul'da %20'ye varan indirim"}, Offer{Status: OfferUnproven}},
+		{"percent, quote without a percentage", percent("90", "İstanbul"), AnalysisInput{Brief: "İstanbul'da %20'ye varan indirim"}, Offer{Status: OfferUnproven}},
 		// An invented number must not become a suggestion.
 		{"invented", percent("70", "%70 indirim"), AnalysisInput{Brief: brief}, Offer{Status: OfferUnproven}},
 		{"piece of a percentage", percent("30", "%"), AnalysisInput{Brief: brief}, Offer{Status: OfferUnproven}},
@@ -234,5 +250,39 @@ func TestAllCustomersIsOutOfReach(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Error("no file was checked")
+	}
+}
+
+// A field that is left out is a mistake of the model. Only an explicit null says
+// that there is no recommendation.
+func TestQuestionFieldsAreRequired(t *testing.T) {
+	long := strings.Repeat("çok ", 60)
+	const recommendation = `"recommendation":{"reason":"The brief is about products left in the cart.","quote":"sepete ürün ekleyip almayan"}`
+	in := AnalysisInput{Brief: brief + " " + long}
+	for name, tt := range map[string]struct{ old, new, want string }{
+		"no recommendation":           {`,` + "\n\t  " + recommendation, ``, "missing_value in questions[0].recommendation"},
+		"recommendation is a text":    {recommendation, `"recommendation":"a"`, "invalid_json in questions[0].recommendation"},
+		"unknown field in it":         {recommendation, `"recommendation":{"reason":"a","quote":"çok","option":"b"}`, "invalid_json in questions[0].recommendation"},
+		"recommendation, no quote":    {recommendation, `"recommendation":{"reason":"a"}`, "missing_value in questions[0].recommendation.quote"},
+		"recommendation, no reason":   {recommendation, `"recommendation":{"quote":"çok"}`, "missing_value in questions[0].recommendation.reason"},
+		"recommendation, long quote":  {recommendation, `"recommendation":{"reason":"a","quote":"` + long + `"}`, "too_long in questions[0].recommendation.quote"},
+		"question, no quote":          {`"quote":"ekleyip almayan",`, ``, "missing_value in questions[0].quote"},
+		"question, long quote":        {`"quote":"ekleyip almayan"`, `"quote":"` + long + `"`, "too_long in questions[0].quote"},
+		"option, no detail":           {`"detail":"The cart is still open.",`, ``, "missing_value in questions[0].options[0].detail"},
+		"long quote not in the brief": {`"quote":"ekleyip almayan"`, `"quote":"` + strings.Repeat("x", 201) + `"`, "too_long in questions[0].quote"},
+	} {
+		_, err := ParseAnalysis([]byte(replace(t, tt.old, tt.new)), in)
+		if err == nil || err.Error() != "invalid output: "+tt.want {
+			t.Errorf("%s: got error %v, want %s", name, err, tt.want)
+		}
+	}
+
+	exact := strings.Repeat("ş", 200)
+	a, err := ParseAnalysis([]byte(replace(t, `"quote":"ekleyip almayan"`, `"quote":"`+exact+`"`)), AnalysisInput{Brief: brief + " " + exact})
+	if err != nil || a.Questions[0].Quote != exact {
+		t.Errorf("200 characters: error %v", err)
+	}
+	if a, err = ParseAnalysis([]byte(replace(t, recommendation, `"recommendation":null`)), in); err != nil || a.Questions[0].Recommendation != nil {
+		t.Errorf("explicit null: error %v", err)
 	}
 }

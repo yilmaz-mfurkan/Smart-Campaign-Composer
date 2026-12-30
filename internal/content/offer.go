@@ -59,6 +59,9 @@ var (
 		`|\s(?:or more|or less|and up|(?:ve|veya)\s(?:üzeri|üstü|daha fazla)))`)
 )
 
+// "yüzde 2 buçuk" is 2.5 and not 2.
+var fraction = regexp.MustCompile(`^\s?(?:buçuk|virgül)(?:[^\p{L}]|$)`)
+
 const months = `ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık` +
 	`|january|february|march|april|may|june|july|august|september|october|november|december`
 
@@ -103,7 +106,7 @@ func percentages(text string) (found []percentage) {
 		// Fails without digits, with decimals and with a number that is too large.
 		value, err := strconv.Atoi(strings.TrimSpace(digits))
 		before, after = text[:p.start], text[p.end:]
-		p.clear = err == nil && !isInRange(value, before, after) && !isLimit(before, after)
+		p.clear = err == nil && !isInRange(value, before, after) && !isLimit(before, after) && !fraction.MatchString(after)
 		if p.clear {
 			p.value = value
 		}

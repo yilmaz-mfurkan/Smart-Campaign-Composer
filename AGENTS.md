@@ -69,6 +69,7 @@ Breaking one of these is a bug even if all tests pass.
 - Two statements in one transaction can see different data. Counts and members of a snapshot must come from one statement.
 - Count and send the result of `content.Personalize`, never a text that was put together in another way. The lengths would differ.
 - "yüzden" is not "yüzde", "%30 indirim yarına kadar" is not an upper limit, and "%30 - 3 gün" is not a range. Add an example to `TestPercentages` before changing how percentages are found.
+- Numbers in words ("yüzde elliye") are only read for suggestions, never as proof. The list is short on purpose. If a number is not certain, there is no suggestion: "yüzde elli bir üründe" is 51, or 50 on one product.
 - Store the basis of a text from the start of its generation, together with the text. The basis at the end can be another one.
 - Do not hold a database connection or transaction while waiting or during an HTTP call.
 - Do not put the permit query and the claim in one transaction.

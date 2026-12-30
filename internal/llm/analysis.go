@@ -85,17 +85,20 @@ type analysisJSON struct {
 }
 
 type questionJSON struct {
-	Text    string `json:"text"`
-	Quote   string `json:"quote"`
+	Text    string  `json:"text"`
+	Quote   *string `json:"quote"`
 	Options []struct {
 		Label      string         `json:"label"`
-		Detail     string         `json:"detail"`
+		Detail     *string        `json:"detail"`
 		Conditions jsontext.Value `json:"conditions"`
 	} `json:"options"`
-	Recommendation *struct {
-		Reason string `json:"reason"`
-		Quote  string `json:"quote"`
-	} `json:"recommendation"`
+	// Raw, because null is an answer and a missing field is a mistake.
+	Recommendation jsontext.Value `json:"recommendation"`
+}
+
+type recommendationJSON struct {
+	Reason string  `json:"reason"`
+	Quote  *string `json:"quote"`
 }
 
 // ParseAnalysis validates the output of a model. The error is InvalidOutput.
@@ -163,6 +166,44 @@ func (p *problems) text(text, field string, required bool) {
 	}
 }
 
+// quote checks a quote and returns it if the marketer wrote it. A line break is
+// fine, because the brief can contain one.
+func (p *problems) quote(quote *string, field string, texts []string) string {
+	switch {
+	case quote == nil:
+		p.add("missing_value", field, nil)
+	case content.Length(*quote) > maxText:
+		p.add("too_long", field, map[string]any{"limit": maxText})
+	case content.Contains(*quote, texts...):
+		return *quote
+	}
+	return ""
+}
+
+// recommendation reads the recommendation of a question. One without words of the
+// marketer is left out, and nothing is preselected. A corrective call would cost
+// more than one additional click.
+func (p *problems) recommendation(data jsontext.Value, field string, texts []string) *Recommendation {
+	switch {
+	case len(data) == 0:
+		p.add("missing_value", field, nil)
+		return nil
+	case data.Kind() == 'n':
+		return nil
+	}
+	var r recommendationJSON
+	if json.Unmarshal(data, &r, json.RejectUnknownMembers(true)) != nil {
+		p.add("invalid_json", field, nil)
+		return nil
+	}
+	p.text(r.Reason, field+".reason", true)
+	quote := p.quote(r.Quote, field+".quote", texts)
+	if quote == "" {
+		return nil
+	}
+	return &Recommendation{Reason: r.Reason, Quote: quote}
+}
+
 // conditions checks a list of conditions, which may be empty.
 func (p *problems) conditions(data jsontext.Value, prefix string) bool {
 	_, err := segment.ParseSegment(data)
@@ -220,34 +261,40 @@ func (p *problems) intent(data jsontext.Value, in AnalysisInput) (content.Intent
 	}
 
 	typed := in.typed()
-	switch {
-	case unsure != nil:
-		offer = Offer{Status: OfferUnclear, Quote: unsure.Evidence, Source: content.FromBrief, Values: unsure.Values}
-		if content.Contains(unsure.Evidence, typed...) {
-			offer.Source = content.FromAnswer
-		} else if !content.Contains(unsure.Evidence, in.Brief) {
-			offer = Offer{Status: OfferUnproven}
-		}
-	case intent.OfferPercent != 0:
+	unclear := unsure != nil
+	if unclear {
+		quote = unsure.Evidence
+	} else if intent.OfferPercent != 0 {
 		evidence, source := content.FindEvidence(intent.OfferPercent, quote, in.Brief, typed)
 		switch evidence {
 		case content.EvidenceMatches:
-			offer = Offer{Status: OfferClear, Quote: quote, Source: source}
+			return intent, Offer{Status: OfferClear, Quote: quote, Source: source}
 		case content.EvidenceUnclear:
-			offer = Offer{Status: OfferUnclear, Quote: quote, Source: source, Values: []int{intent.OfferPercent}}
+			unclear = true
 		default:
-			offer = Offer{Status: OfferUnproven}
+			offer.Status = OfferUnproven
 		}
 	}
-	if offer.Status != OfferClear {
-		intent.OfferPercent = 0
+	// Only a certain offer stays in the intent.
+	intent.OfferPercent = 0
+	if !unclear {
+		return intent, offer
 	}
-	return intent, offer
+
+	// The suggestions come from the words of the marketer. A number from the model
+	// could be invented, also next to a real quote.
+	values, source := content.ReadOffer(quote, in.Brief, typed)
+	if source == "" {
+		return intent, Offer{Status: OfferUnproven}
+	}
+	if len(values) > maxOptions {
+		values = nil // no reason to leave out one of them
+	}
+	return intent, Offer{Status: OfferUnclear, Quote: quote, Source: source, Values: values}
 }
 
 type unclearOffer struct {
 	Type     string `json:"type"`
-	Values   []int  `json:"values"`
 	Evidence string `json:"evidence"`
 }
 
@@ -266,16 +313,12 @@ func (p *problems) unclearOffer(data jsontext.Value) (rest jsontext.Value, offer
 		p.add("invalid_json", "intent.offer", nil)
 		return nil, nil, false
 	}
-	if len(offer.Values) > maxOptions {
-		p.add("too_many", "intent.offer.values", map[string]any{"limit": maxOptions})
+	if strings.TrimSpace(offer.Evidence) == "" {
+		p.add("missing_value", "intent.offer.evidence", nil)
 	}
-	for _, value := range offer.Values {
-		if value < 1 || value > 100 {
-			p.add("out_of_range", "intent.offer.values", map[string]any{"min": 1, "max": 100})
-			break
-		}
+	if content.Length(offer.Evidence) > maxText {
+		p.add("too_long", "intent.offer.evidence", map[string]any{"limit": maxText})
 	}
-	p.text(offer.Evidence, "intent.offer.evidence", true)
 	fields["offer"] = jsontext.Value(`{"type":"none"}`)
 	rest, err := json.Marshal(fields)
 	return rest, offer, err == nil
@@ -293,15 +336,10 @@ func (p *problems) questions(list []questionJSON, in AnalysisInput, base jsontex
 	for i, q := range list {
 		field := fmt.Sprintf("questions[%d]", i)
 		p.text(q.Text, field+".text", true)
-		question := Question{Text: q.Text}
-		// Both quotes are shown as words of the marketer. One that is not is left
-		// out. A corrective call would cost more than one additional click.
-		if content.Contains(q.Quote, texts...) {
-			question.Quote = q.Quote
-		}
-		if r := q.Recommendation; r != nil && content.Contains(r.Quote, texts...) {
-			p.text(r.Reason, field+".recommendation.reason", true)
-			question.Recommendation = &Recommendation{Reason: r.Reason, Quote: r.Quote}
+		question := Question{
+			Text:           q.Text,
+			Quote:          p.quote(q.Quote, field+".quote", texts), // left out if it is invented
+			Recommendation: p.recommendation(q.Recommendation, field+".recommendation", texts),
 		}
 		if len(q.Options) < minOptions || len(q.Options) > maxOptions {
 			p.add("out_of_range", field+".options", map[string]any{"min": minOptions, "max": maxOptions})
@@ -311,7 +349,13 @@ func (p *problems) questions(list []questionJSON, in AnalysisInput, base jsontex
 		for j, o := range q.Options {
 			field := fmt.Sprintf("%s.options[%d]", field, j)
 			p.text(o.Label, field+".label", true)
-			p.text(o.Detail, field+".detail", false)
+			detail := ""
+			if o.Detail == nil {
+				p.add("missing_value", field+".detail", nil)
+			} else {
+				detail = *o.Detail
+			}
+			p.text(detail, field+".detail", false)
 			if !p.conditions(o.Conditions, field+".") {
 				allOK = false
 			}
@@ -321,7 +365,7 @@ func (p *problems) questions(list []questionJSON, in AnalysisInput, base jsontex
 				allOK = false
 			}
 			seen = append(seen, rule)
-			question.Options = append(question.Options, Option{o.Label, o.Detail, o.Conditions})
+			question.Options = append(question.Options, Option{o.Label, detail, o.Conditions})
 		}
 		questions = append(questions, question)
 	}

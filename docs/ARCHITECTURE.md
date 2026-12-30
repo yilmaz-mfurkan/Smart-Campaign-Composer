@@ -191,8 +191,8 @@ Input is the brief (at most 2,000 characters) and any earlier answers. For "Anno
 
 - `conditions` contains only what is certain.
 - Questions are only about the audience: at most three, with two or three options each. Every option carries its own conditions, so choosing one does not need another LLM call.
-- `offer.type` can also be `unclear`, with possible `values` and the quote. The LLM is then not forced to choose a number for "yüzde elliye varan".
-- `recommendation` is about the first option, and has a reason and a quote. It is `null` if nothing in the brief speaks for one option.
+- `offer.type` can also be `unclear`, with only the quote as `evidence`. The LLM is then not forced to choose a number for "yüzde elliye varan". It cannot suggest one either: the backend reads the possible values from the quote (see [Offer](#offer)).
+- `recommendation` is about the first option, and has a reason and a quote. It is `null` if nothing in the brief speaks for one option. Leaving it out is an error.
 - Questions, options and reasons are in English, like the UI. Quotes stay as they are in the brief. The language of the messages is independent of both. No code checks the language of a question.
 
 `llm.ParseAnalysis` checks:
@@ -201,8 +201,8 @@ Input is the brief (at most 2,000 characters) and any earlier answers. For "Anno
 |---|---|
 | Known fields only, and none is missing. This also keeps `audience_scope`, consent and IDs out | Corrective call |
 | Every condition is valid, and **every combination of options** gives a valid rule that is not empty | Corrective call |
-| Texts have at most 200 characters and no control characters | Corrective call |
-| `offer.evidence` proves the value (see [Offer](#offer)) | The offer is `unproven`: corrective call, then the marketer is asked. The number of the LLM is not suggested |
+| Texts and quotes have at most 200 characters. Texts have no control characters | Corrective call |
+| `offer.evidence` proves the value (see [Offer](#offer)) | The offer is `unproven`: corrective call, then the marketer is asked. The number of the LLM is never suggested |
 | The quote of a recommendation is in the brief or an answer | The recommendation is dropped, and nothing is preselected |
 | The unclear words of a question are in the brief or an answer | The question is shown without them |
 
@@ -443,6 +443,18 @@ The words for limits are a list, and a list cannot be complete. A wording that i
 If an answer contains the quote, the newest such answer decides and not the brief. The source, `brief` or `answer`, is returned with the result.
 
 The percentages are read from the brief at the position of the quote. "%50" quoted from "%50'ye varan" is therefore unclear as well.
+
+**Suggestions for an unclear offer** come from the quote, never from a number of the LLM (`content.ReadOffer`):
+
+| Quote | Suggested |
+|---|---|
+| "%20'ye varan" | 20 |
+| "%20-30", "%20 yerine %30" | 20 and 30 |
+| "yüzde elliye varan", "yüzde yirmi beşe varan" | 50, 25 |
+| "yüzde yirmi otuz", "yüzde iki buçuk", "yüzde elli bir üründe", "fifty percent", more than three values | Nothing. The marketer is still asked |
+| A quote without any percentage | Nothing. The offer is `unproven`, because the quote says nothing about it |
+
+In words, only 1 to 9, the tens, and the tens with 5 are read, directly after "yüzde". If one number of a quote is not certain, there is no suggestion at all.
 
 In a text, every percentage must be clear and equal to the offer. Without an offer, every percentage is wrong, "%0 faiz" as well. Promises without a percentage, such as "faizsiz", are not found and stay with the human review. After the one corrective call, generated text that is still wrong is not stored. Text that only leaves out the offer is stored with a warning.
 

@@ -19,6 +19,8 @@ func TestPercentages(t *testing.T) {
 		"yu\u0308zde 30":           {yes(30)},
 		"30 percent off":           {yes(30)},
 		"%30'luk indirim":          {yes(30)},
+		"yüzde 2 buçuk indirim":    {unclear}, // 2.5 and not 2
+		"%2 buçuk":                 {unclear},
 		"%20 yerine %30":           {yes(20), yes(30)},
 		"sepette %20 + %10":        {yes(20), yes(10)},
 		"%100 pamuk":               {yes(100)},

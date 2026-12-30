@@ -20,7 +20,7 @@ const (
 	istanbul      = `[{"type":"city","in":["İstanbul"]}]`
 	cartQuestion  = `{"text":"Which customers did not buy?","quote":"ekleyip almayan","options":[{"label":"No purchase after adding to cart","detail":"","conditions":[{"type":"abandoned_cart","within_days":30}]},{"label":"No purchase at all","detail":"","conditions":[{"type":"added_to_cart","within_days":30},{"type":"not_purchased","within_days":30}]}],"recommendation":{"reason":"It is about the cart.","quote":"sepete ürün ekleyip almayan"}}`
 	spentQuestion = `{"text":"What does spending a lot mean?","quote":"çok harcayan","options":[{"label":"At least 1,000 TL","detail":"","conditions":[{"type":"total_spent","min":1000}]},{"label":"At least 3,000 TL","detail":"","conditions":[{"type":"total_spent","min":3000}]}],"recommendation":null}`
-	unclearOffer  = `{"type":"unclear","values":[50],"evidence":"yüzde elliye varan"}`
+	unclearOffer  = `{"type":"unclear","evidence":"yüzde elliye varan"}`
 	noOffer       = `{"type":"none"}`
 	women         = `["kadın müşterilere"]`
 )
