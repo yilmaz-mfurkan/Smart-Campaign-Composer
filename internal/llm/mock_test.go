@@ -129,10 +129,16 @@ func TestCartExample(t *testing.T) {
 		t.Errorf("got quote %q, recommendation %+v", q.Quote, q.Recommendation)
 	}
 
-	// Without a reminder, nothing speaks for one option.
-	other := analyze(t, AnalysisInput{Brief: "Sepetine ürün ekleyip alışveriş yapmayan kullanıcılara duyuralım"})
-	if len(other.Questions) != 1 || other.Questions[0].Recommendation != nil {
-		t.Errorf("no reminder: got questions %+v", other.Questions)
+	// Nothing is preselected unless the brief clearly asks for a reminder. Turkish
+	// says "not" inside the word, so the start of a word proves nothing.
+	for _, end := range []string{
+		"duyuralım", "yaz ama sepeti hatırlatmayın", "sepeti hatırlatmadan indirim duyur", "indirim hatırlatması gönderme",
+		"indirim hatırlatması göndermeyin", "indirim hatırlatması istemiyoruz", "hatırlatma değil, teşekkür mesajı gönder",
+	} {
+		other := analyze(t, AnalysisInput{Brief: "Sepetine ürün ekleyip alışveriş yapmayan kullanıcılara " + end})
+		if len(other.Questions) != 1 || other.Questions[0].Recommendation != nil {
+			t.Errorf("%q: got questions %+v", end, other.Questions)
+		}
 	}
 
 	// An own answer about the period changes both options.

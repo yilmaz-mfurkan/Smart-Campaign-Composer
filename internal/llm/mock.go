@@ -129,14 +129,17 @@ func recentlyQuestion() object {
 
 const notPurchased = "alışveriş yapmayan"
 
-var reminder = regexp.MustCompile(`(?i)(?:indirim\s)?hatırlat\p{L}*`)
+// reminder matches one complete request and no other form of the words, because
+// "hatırlatmayın" and "gönderme" say the opposite. Missing a reminder only means
+// that nothing is preselected.
+var reminder = regexp.MustCompile(`(?i)(indirim\shatırlatması)\sgönder(?:[^\p{L}]|$)`)
 
 // cartQuestion asks whether a purchase before the cart addition counts. The first
-// option is recommended only if the brief asks for a reminder.
+// option is recommended only if the brief clearly asks for a reminder.
 func cartQuestion(brief string, days int) object {
 	var recommendation any
-	if quote := reminder.FindString(brief); quote != "" {
-		recommendation = object{"quote": quote,
+	if found := reminder.FindStringSubmatch(brief); found != nil {
+		recommendation = object{"quote": found[1],
 			"reason": "A reminder is about the cart they left, not about what they bought before it."}
 	}
 	return object{
