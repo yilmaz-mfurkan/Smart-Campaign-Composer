@@ -224,7 +224,7 @@ These measures reduce the risk further, but are not guarantees:
 
 - Offer type, tone and language are fixed lists. `message_goal` is limited to 200 characters and never placed in the system prompt.
 - The raw brief is not passed to the content call.
-- URLs and phone numbers in generated content are detected and rejected. Deliberately disguised ones can be missed. A missing space, as in "evde.de", can look like a domain and costs one corrective call.
+- URLs and phone numbers in generated content are detected and rejected. Deliberately disguised ones can be missed. A missing space, as in "evde.de", can look like a domain. It costs one corrective call, and if the second text has the same problem, that text is not stored.
 - Audiences above 50% of customers need explicit acknowledgement.
 
 **Not guaranteed:** an injection can still produce a valid but wrong rule, offer or text. A valid segment rule can even match every customer, for example by listing all cities. It is then shown with its recipient count and the large audience warning. The offer evidence check does not help if the pasted text itself contains the false offer. Human review is the control for these cases.
