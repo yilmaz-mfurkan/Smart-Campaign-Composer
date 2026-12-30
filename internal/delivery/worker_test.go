@@ -23,6 +23,7 @@ type testWorker struct {
 	limits      *testLimiter
 	worker      *Worker
 	providerURL string
+	channel     string // of the messages that prepare claims
 	recipient   string // of customer 1
 }
 
@@ -45,7 +46,7 @@ func newTestWorkerWithFaults(t *testing.T, rates provider.Rates) *testWorker {
 	q := newTestQueue(t)
 	w := NewWorker(q.db, httpServer.URL)
 	t.Cleanup(w.provider.http.CloseIdleConnections)
-	return &testWorker{q, &testLimiter{t, q.db, w.limiter}, w, httpServer.URL, "+905000000001"}
+	return &testWorker{q, &testLimiter{t, q.db, w.limiter}, w, httpServer.URL, "sms", "+905000000001"}
 }
 
 // script decides what goes wrong with the next requests to customer 1.
@@ -91,11 +92,11 @@ func (w *testWorker) wantAtProvider(id string, wantRequests int, wantAccepted bo
 	}
 }
 
-// prepare claims the next sms, whatever its waiting time.
+// prepare claims the next message, whatever its waiting time.
 func (w *testWorker) prepare() (claim, permit) {
 	w.t.Helper()
 	w.exec(`UPDATE messages SET next_attempt_at = now() WHERE status = 'pending'`)
-	p := w.limits.mustGet("sms")
+	p := w.limits.mustGet(w.channel)
 	p.requestedAt = time.Now().Add(time.Minute)
 	c, found, err := nextMessage(context.Background(), context.Background(), w.queue, w.worker.limiter, p)
 	if err != nil || !found {
@@ -285,34 +286,44 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 }
 
 func TestLogsContainNoCustomerData(t *testing.T) {
-	logs := captureLogs(t)
-	w := newTestWorker(t)
-	id := w.add(1, "sms")
-	w.exec(`UPDATE messages SET body = 'secret text'`)
-	w.script(strings.Join([]string{lostAfter, refused, `{"before":{"fault":"429"},"retry_after":"1"}`}, ","))
-	for range 3 {
-		w.limits.pass(time.Minute)
-		w.deliver(1)
-	}
-	// The same key with a different text is a bug, and somebody has to look at it.
-	w.exec(`UPDATE messages SET body = 'other secret text'`)
-	w.limits.pass(time.Minute)
-	w.deliver(1)
-	w.wantMessage(id, "unknown", "key_conflict")
-	// A result that comes too late is discarded.
-	c := claim{messageID: id, no: 1, channel: "sms", recipient: w.recipient, body: "secret text"}
-	w.worker.deliver(context.Background(), c, permit{channel: "sms", requestedAt: time.Now().Add(time.Minute)})
+	for channel, recipient := range map[string]string{"sms": "+905000000001", "email": "1@example.com"} {
+		t.Run(channel, func(t *testing.T) {
+			logs := captureLogs(t)
+			w := newTestWorker(t)
+			w.channel, w.recipient = channel, recipient
+			id := w.add(1, channel)
+			w.exec(`UPDATE messages SET body = 'secret text'`)
+			w.exec(`UPDATE messages SET subject = 'secret subject' WHERE channel = 'email'`)
+			w.script(strings.Join([]string{lostAfter, refused, `{"before":{"fault":"429"},"retry_after":"1"}`}, ","))
+			for range 3 {
+				w.limits.pass(time.Minute)
+				w.deliver(1)
+			}
+			// The same key with a different text is a bug, and somebody has to look at it.
+			w.exec(`UPDATE messages SET body = 'other secret text'`)
+			w.limits.pass(time.Minute)
+			w.deliver(1)
+			w.wantMessage(id, "unknown", "key_conflict")
+			// A result that comes too late is discarded.
+			c := claim{messageID: id, no: 1, channel: channel, recipient: recipient, subject: "secret subject", body: "secret text"}
+			p := permit{channel: channel, requestedAt: time.Now().Add(time.Minute)}
+			w.worker.deliver(context.Background(), c, p)
+			// The result cannot be stored.
+			w.exec(`ALTER TABLE messages RENAME TO broken`)
+			w.worker.deliver(context.Background(), c, p)
 
-	got := logs.String()
-	for _, secret := range []string{"secret text", w.recipient, w.recipient[1:]} {
-		if strings.Contains(got, secret) {
-			t.Errorf("the log contains %q:\n%s", secret, got)
-		}
-	}
-	for _, want := range []string{`"level":"ERROR"`, "key_conflict", "discarded", id} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the log does not contain %q:\n%s", want, got)
-		}
+			got := logs.String()
+			for _, secret := range []string{"secret", recipient, strings.TrimPrefix(recipient, "+")} {
+				if strings.Contains(got, secret) {
+					t.Errorf("the log contains %q:\n%s", secret, got)
+				}
+			}
+			for _, want := range []string{`"level":"ERROR"`, "key_conflict", "discarded", "not completely stored", id} {
+				if !strings.Contains(got, want) {
+					t.Errorf("the log does not contain %q:\n%s", want, got)
+				}
+			}
+		})
 	}
 }
 
