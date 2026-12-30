@@ -207,14 +207,20 @@ func CheckOffer(channel string, m Message, percent int) (problems []Problem) {
 }
 
 var (
-	// Not every domain, because "başlıyor.Kaçırma" is only a missing space.
-	link = regexp.MustCompile(`https?://|www\.|[\p{L}\d-]\.(?:com|net|org|info|biz|io|co|app|shop|store|online|site|xyz|link|ly|gl|tr|eu)(?:[^\p{L}\d]|$)`)
+	// Every ending with two letters is a country. "başlıyor.Kaçırma" is only a
+	// missing space, but "evde.de" is not distinguishable from a domain.
+	link = regexp.MustCompile(`https?://|www\.` +
+		`|[\p{L}\d-]\.(?:[a-z]{2}|com|net|org|info|biz|app|dev|shop|store|online|site|xyz|link|istanbul|web|blog|club|live|mobi|page|tech|click|top|vip)(?:[^\p{L}\d]|$)` +
+		// Any other ending, if a path follows.
+		`|[\p{L}\d-]\.[a-z]{2,}/[\p{L}\d]`)
 
 	phoneNumber = regexp.MustCompile(
 		// 0500 000 00 00, 0(500) 000-00-00, 0850 000 00 00
 		`(?:^|\D)(?:\+?90|0)?[\s.(-]{0,2}[2-58]\d{2}[\s.)-]{0,2}\d{3}[\s.-]?\d{2}[\s.-]?\d{2}(?:\D|$)` +
-			// 444 0 000
-			`|(?:^|\D)444[\s.-]?\d[\s.-]?\d{3}(?:\D|$)` +
+			// The same with the 0, however the rest is grouped: 0850 222 0 900
+			`|(?:^|\D)0[\s.(-]{0,2}[2-58]\d{2}(?:[\s.)-]{0,2}\d){7}(?:\D|$)` +
+			// 444 0 000, also in any groups
+			`|(?:^|\D)444(?:[\s.-]?\d){4}(?:\D|$)` +
 			// +44 20 0000 0000
 			`|\+\d(?:[\s().-]?\d){7,}`)
 )
