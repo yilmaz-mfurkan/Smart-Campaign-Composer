@@ -14,7 +14,7 @@ docker compose up --build
 
 Open <http://localhost:8088>. The API is behind the same address under `/api`, for example `/api/campaigns` and `/api/readyz`. All requests are described in [api/openapi.yaml](api/openapi.yaml), without this prefix.
 
-To change the port or use Claude instead of the mock LLM, copy `.env.example` to `.env` and edit it. The Claude key and the model are read only from that file, never from your shell. `CLAUDE_MODEL` is the model, by default `claude-haiku-5-5`. It was chosen because it is cheap, and nobody has measured how well it understands briefs. The page shows which LLM is active. With a key, every new campaign costs money: usually one call to read the brief, one more for each round of answers in your own words, and one for each text.
+To change the port or use Claude instead of the mock LLM, copy `.env.example` to `.env` and edit it. The Claude key and the model are read only from that file, never from your shell. `CLAUDE_MODEL` is the model, by default `claude-haiku-5-5`. It was chosen because it is cheap, and nobody has measured how well it understands briefs. The bottom of the campaign list shows which LLM is active: "Claude" or "Demo AI", which is the mock. With a key, every new campaign costs money: usually one call to read the brief, one more for each round of answers in your own words, and one for each text.
 
 After changing or pulling code, stop the application first. With Compose 2.38, the first `up --build` after a plain `up` can keep running the old containers without an error.
 

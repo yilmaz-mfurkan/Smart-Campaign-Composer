@@ -373,7 +373,7 @@ The marketer can always continue by writing the rule or text manually. A Claude 
 | Present | Claude |
 | Absent | Mock |
 
-The UI always shows which one is active (`llm` in `GET /config`). The choice is made once, when `api` starts, so an error of Claude cannot end in the mock.
+The UI shows which one is active at the bottom of the campaign list, as "Claude" or "Demo AI" (`llm` in `GET /config`). In a narrow window the list has to be opened first. The choice is made once, when `api` starts, so an error of Claude cannot end in the mock.
 
 **The Claude client** (`internal/llm/claude.go`):
 
