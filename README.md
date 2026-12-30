@@ -2,7 +2,7 @@
 
 A marketer describes a campaign in plain language. An LLM proposes the audience and writes the SMS and email text, the marketer reviews and approves, and the system sends the messages through a mock provider and shows progress live.
 
-> **Status:** a campaign goes from the brief to the last message through the API, with Claude or with a mock LLM. The live text and the user interface are not part of this version yet.
+> **Status:** a campaign goes from the brief to the last message in the browser, with Claude or with a mock LLM. The live text is not part of this version.
 
 ## Run
 
@@ -12,16 +12,9 @@ Needs Docker with Compose 2.24 or newer. No configuration is required.
 docker compose up --build
 ```
 
-The API is then available at <http://localhost:8088>:
+Open <http://localhost:8088>. The API is behind the same address under `/api`, for example `/api/campaigns` and `/api/readyz`. All requests are described in [api/openapi.yaml](api/openapi.yaml), without this prefix.
 
-| Address | Answers |
-|---|---|
-| `/healthz` | Is the process running? |
-| `/readyz` | Can it reach its database? |
-| `/config` | Is Claude or the mock LLM active? |
-| `/campaigns` | The campaigns. All requests are described in [api/openapi.yaml](api/openapi.yaml), without the `/api` prefix that the proxy of the frontend will remove |
-
-To change the port or use Claude instead of the mock LLM, copy `.env.example` to `.env` and edit it. The Claude key is read only from that file, never from your shell. `/config` says which LLM is active. With a key, every new campaign costs money: usually one call to read the brief, one more for each round of answers in your own words, and one for each text.
+To change the port or use Claude instead of the mock LLM, copy `.env.example` to `.env` and edit it. The Claude key is read only from that file, never from your shell. The page shows which LLM is active. With a key, every new campaign costs money: usually one call to read the brief, one more for each round of answers in your own words, and one for each text.
 
 After changing or pulling code, stop the application first. With Compose 2.38, the first `up --build` after a plain `up` can keep running the old containers without an error.
 
@@ -61,9 +54,16 @@ To run some of the tests, pass arguments for `go test`:
 make test ARGS="-run 'Isolation|Seed' -v"
 ```
 
+The tests of the web application are separate and need Node.js 24:
+
+```bash
+cd web && npm ci && npm test
+```
+
 ## Documents
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system works
 - [DECISIONS.md](DECISIONS.md): why it works that way
+- [web/README.md](web/README.md): how to work on the web application
 - [AGENTS.md](AGENTS.md): working rules for AI agents and developers
 - [ai-sessions/](ai-sessions/README.md): records of the AI sessions

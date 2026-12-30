@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** The whole way of a campaign works through the API, from the brief to the last message, with the mock LLM and with Claude. Claude was only tested against a local server that imitates it, never against the real API. Not built yet: the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). The frontend is built separately and is not merged. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** The whole way of a campaign works in the browser, from the brief to the last message, with the mock LLM and with Claude. Claude was only tested against a local server that imitates it, never against the real API. Not built yet: the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -65,7 +65,7 @@ flowchart LR
 
 | Component | Responsible for | Not responsible for |
 |---|---|---|
-| `web` | Presenting campaign state, editing, streaming display | Business rules. It renders the `blockers` the API returns |
+| `web` | Presenting campaign state, editing, forwarding `/api` to the API | Business rules. It renders the `blockers` the API returns |
 | `api` | Campaign state, LLM calls, validation, snapshots, approval, SSE | Sending messages |
 | `worker` | Claiming, rate limiting, sending, retries, recovery, closing finished campaigns | Anything related to the LLM |
 | `provider` | Simulating an SMS/email vendor: idempotency, rate limit, faults | Knowing anything about the application |
@@ -1006,7 +1006,7 @@ Each side owns its schema. `setup` migrates only the application database, and t
 
 ## 11. API and live updates
 
-[`api/openapi.yaml`](../api/openapi.yaml) is the authoritative contract, and the frontend is built from it. The parts marked with `x-may-change: 5d` belong to the live text, which is not built yet. This is an overview.
+[`api/openapi.yaml`](../api/openapi.yaml) is the authoritative contract, and the types of the frontend are generated from it. The browser calls every path with the prefix `/api`, which nginx removes, because a page and a request can have the same address (`/campaigns/{id}`). The parts marked with `x-may-change: 5d` belong to the live text, which is not built yet. This is an overview.
 
 | Request | Purpose |
 |---|---|
@@ -1089,14 +1089,14 @@ flowchart LR
     setup -->|completed| api
     setup -->|completed| worker[worker x2]
     provider -->|healthy| worker
-    api --> web
+    api -->|healthy| web
 ```
 
 - `docker compose up` works without a `.env` file and then uses the mock LLM.
 - The API key is read only from `.env`. A key in the host shell is ignored. This needs Docker Compose 2.24 or newer.
-- Only `web` publishes a port, bound to `127.0.0.1`. Until the frontend exists, `api` is published instead, on port 8088 (`API_PORT` in `.env`).
+- Only `web` publishes a port, bound to `127.0.0.1`: 8088, or `WEB_PORT` in `.env`. nginx serves the UI, removes the prefix `/api` and forwards the request to `api`, without buffering.
 - Workers wait for the provider at startup. Without this, sending would start with a few failed connections. They cost no retries, but each one pauses the channel for 5 seconds.
-- `.dockerignore` lists what may enter the build context, not what may not. Secrets and session records are therefore excluded by default.
+- `.dockerignore` lists what may enter the build context, not what may not. `web/` has its own. Secrets and session records are therefore excluded by default.
 - Seeding is skipped when customers already exist. `docker compose down -v` resets the data and refreshes its dates.
 
 | Setting | Default |
@@ -1131,7 +1131,7 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | **Unit** | Rule validation, SQL building, `Retry-After`, character counting, content rules, mock LLM |
 | **Integration** | Claiming, limiter, approval, snapshots and API against real Postgres |
 | **System** | The real `worker` program, stopped, killed and frozen while it sends. The real `api` program, from a brief to the last event of its delivery, and stopped while it writes a text. The same way with a key: a proxy inside the test leads the connection to `api.anthropic.com` to a local server, so the program needs no setting for another address |
-| **UI** | One Playwright test of the full flow. Added with the frontend and then part of `make test` |
+| **Web** | Logic, texts and rendered screens of the frontend, without a browser. Also that its types fit `api/openapi.yaml`. Runs with `npm test` in `web/`, not with `make test` |
 
 - Each integration test gets its own database, copied from a template.
 - Go tests run with the race detector.
@@ -1316,7 +1316,8 @@ The time was limited, so these were cut. The core flow comes first.
 | **Test against the real Claude API** | The tests use a local server that checks requests against the documentation. It cannot prove that the real API accepts the schemas |
 | **Load test** (`make loadtest`) | The rate limit is tested with 3 workers. Throughput, limiter contention and query plans with 200,000 messages are not measured |
 | **Metrics** (`/metrics`) | There are only structured logs and the tables `message_attempts` and `llm_generations` |
-| **Contract tests** | No test compares the responses with `api/openapi.yaml`. They can drift apart without a failing test |
+| **Contract tests** | No test compares the responses with `api/openapi.yaml`. They can drift apart without a failing test. Only the types of the frontend are compared with it |
+| **Test in a browser** (Playwright) | The full flow in a browser was only checked by hand |
 
 **Dropped:** the campaign does not store whether a person edited a text. The UI asks every time before a new text replaces an existing one.
 

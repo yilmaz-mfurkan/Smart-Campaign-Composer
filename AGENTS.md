@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: the backend is complete except for the live text and the demo tools, which come only if time is left. A campaign goes from the brief to the last message through the API, with the mock or with Claude. Claude is tested with a local server (`internal/testclaude`) and was never called for real. The frontend is built in its own worktree against `api/openapi.yaml`.** Update this line as the project grows.
+**Current state: backend and frontend are merged and frozen. The live text and the demo tools are not built. A campaign goes from the brief to the last message in the browser, with the mock or with Claude. Claude is tested with a local server (`internal/testclaude`) and was never called for real.** Update this line as the project grows.
 
 ## Read first
 
@@ -15,10 +15,12 @@ Add a command here only after running it successfully.
 
 | Command | Purpose |
 |---|---|
-| `docker compose up --build` | Run everything. The API is on <http://localhost:8088> |
+| `docker compose up --build` | Run everything. The application is on <http://localhost:8088>, the API under `/api` |
 | `docker compose down -v` | Stop and delete all data |
 | `make test` | Full test suite. Needs only Docker and Make |
 | `make test ARGS="-run Seed -v"` | Extra arguments for `go test`. A pattern with several names needs inner quotes, as shown in the README |
+| `npm test` in `web/`, after `npm ci` | Tests of the web application. `make test` does not include them |
+| `npm run types` in `web/` | Generates the types of the frontend. Needed after every change of `api/openapi.yaml`, also of a description, or `npm test` fails |
 | `/phase-review [base-commit]` | Evidence report at the end of a phase. Only the owner starts it, in Claude Code |
 
 `make loadtest` and `make eval` were cut. See "Not done" in the architecture.
@@ -102,7 +104,7 @@ Breaking one of these is a bug even if all tests pass.
 - Every rule above needs a test that fails when the rule is broken.
 - Write the failure case, not only the success case.
 - For critical rules, write the failing test first and check that it fails for the expected reason.
-- At the end of each phase, run the full test suite, not only the new tests.
+- At the end of each phase, run the full test suite, not only the new tests. That is `make test` and `npm test` in `web/`.
 - Tests use real Postgres, never the internet, and wait for conditions instead of sleeping.
 - Keep the seed data deterministic and internally consistent. For example, no customer has an event from before their signup. A new kind of data needs a test for its consistency.
 - Never weaken, skip or delete a failing test to make the suite pass. Find the cause.
