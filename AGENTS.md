@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phases 1 (foundation), 2 (mock provider), 3 (delivery) and 4 (audience rules, snapshots, content rules, blockers and warnings) are complete. Nothing uses the code of phase 4 yet. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
+**Current state: phases 1 (foundation), 2 (mock provider), 3 (delivery) and 4 (audience rules, snapshots, content rules, blockers and warnings) are complete. Phase 5 (LLM) is in progress: 5a (reading LLM output, questions and answers, mock LLM) is built and waits for review. It is not connected to the database or the API yet. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
 
 ## Read first
 
@@ -62,6 +62,9 @@ Breaking one of these is a bug even if all tests pass.
 - Go's HTTP client can silently resend requests that carry an `Idempotency-Key`. This must stay disabled in the provider client.
 - Do not use SQL `now()` in segment queries. Pass the reference time. Limiter and lease queries do use the database clock.
 - `segment.Rule{}` is not "all customers". A rule that cannot be turned into SQL is an error. Never leave a condition out, because that makes the audience larger.
+- LLM output is read with `segment.ParseSegment` or `ParseParts`. `segment.Parse` and `ParseJSON` can return "all customers" and must not appear in `internal/llm`.
+- Only text the marketer typed is evidence for an offer. The label of a clicked option was written by the LLM.
+- `delivery` must not import `campaign`, because that package imports `llm`.
 - Money is whole kuruş in Go and `numeric` in Postgres, never a float.
 - Two statements in one transaction can see different data. Counts and members of a snapshot must come from one statement.
 - Count and send the result of `content.Personalize`, never a text that was put together in another way. The lengths would differ.

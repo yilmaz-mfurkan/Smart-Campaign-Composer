@@ -209,6 +209,13 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 | Ask about everything unclear | Slow and tiring. Tone and length are easy to judge in the result |
 | Confirm the intent before generating content | We planned this first, but a wrong intent only costs a regeneration at that stage |
 
+**What changed:**
+
+- **Recommendations** need words from the brief as a reason, otherwise nothing is preselected. "Reaches more people" is not one: it speaks for our numbers and not for what the marketer wrote.
+- **Assumptions** are found by code and not reported by the LLM. In our own examples, both options used 30 days that the brief never mentioned, and the list of assumptions was empty.
+- **IDs** come from the backend. Those of the LLM could collide with the questions of the backend.
+- **The rule editor** is available in every round and not only after the third.
+
 **Example:** "Added to cart but did not purchase in the last 30 days" can mean no purchase *after the cart addition* or no purchase *at all in 30 days*. The marketer sees both options with recipient counts, and the first is recommended because the reminder is about that cart.
 
 **Trade-off:** Detecting ambiguity depends on the LLM, and the backend cannot verify it. The readable rule on the review screen is the last safeguard, and evaluation measures how often a model is confidently wrong.
@@ -228,6 +235,10 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 | Cannot be read for certain: no digits ("yüzde otuz"), several numbers, a range ("%20-30") or an upper limit ("%50'ye varan") | The marketer is asked |
 
 The words around the quote count as well. Otherwise the LLM could quote only "%50" from "%50'ye varan", and customers would be promised a flat 50%.
+
+**An unclear offer has its own type.** At first the LLM could only return a percentage or none, so for "yüzde elliye varan" it had to choose between a flat 50% and no offer. It now returns `unclear` with the possible values. The marketer chooses one, enters another or leaves the offer out, and nothing is preselected.
+
+**The label of a clicked option is no evidence.** The LLM wrote it, so it could prove an offer to itself.
 
 **The quote is only for checking.** It is raw text from the brief, so it never reaches the content call.
 
@@ -273,6 +284,8 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 | Fake Claude API server | Still needs a parser, and adds a service |
 
 **Why:** For "women over 25 in Bursa", the mock recognizes only the city. It cannot know what it missed, so continuing would target everyone in Bursa.
+
+**The examples have one place.** They are in the backend, next to the mock that knows them, and the UI will get them from the API. A copy in the UI could differ by one character, and the example would then ask for confirmation.
 
 **Trade-off:** One extra click for custom briefs without a key.
 

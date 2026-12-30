@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"unicode"
@@ -325,7 +326,11 @@ func (p *problems) questions(list []questionJSON, in AnalysisInput, base jsontex
 		questions = append(questions, question)
 	}
 	if allOK && len(questions) > 0 {
-		for choice := range Choices(questions) {
+		var options []int
+		for _, q := range questions {
+			options = append(options, len(q.Options))
+		}
+		for choice := range Choices(options) {
 			parts := [][]byte{base}
 			for i, option := range choice {
 				parts = append(parts, questions[i].Options[option].Conditions)
@@ -346,17 +351,18 @@ func sameRule(a, b segment.Rule) bool {
 	return string(aText) == string(bText) && (aErr == nil) == (bErr == nil)
 }
 
-// Choices goes through every combination of answers: one option for each question.
-func Choices(questions []Question) func(yield func([]int) bool) {
+// Choices goes through every combination of answers, one option for each question.
+// It receives the number of options of each question.
+func Choices(options []int) iter.Seq[[]int] {
 	return func(yield func([]int) bool) {
-		choice := make([]int, len(questions))
+		choice := make([]int, len(options))
 		for {
 			if !yield(slices.Clone(choice)) {
 				return
 			}
 			i := len(choice) - 1
 			for ; i >= 0; i-- {
-				if choice[i]++; choice[i] < len(questions[i].Options) {
+				if choice[i]++; choice[i] < options[i] {
 					break
 				}
 				choice[i] = 0
