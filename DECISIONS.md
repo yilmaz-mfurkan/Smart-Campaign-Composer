@@ -160,7 +160,7 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 
 **One database state:** The number of all customers, the matched customers and the stored members come from a single SQL statement. Separate statements would each see the newest data, so a customer who signs up in between could be a member without being counted. The number of all customers is stored as well, because the share of a large audience must describe the same moment as the audience.
 
-**Trade-off:** Snapshots cost storage, and the audience can be up to 15 minutes old at approval. The period is configurable.
+**Trade-off:** Snapshots cost storage, and the audience can be up to 15 minutes old at approval. The period is a constant in the code.
 
 ### 9. The rule is a flat list, and "everyone" needs a human
 
