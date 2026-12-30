@@ -30,27 +30,28 @@ var (
 	numberAfter       = regexp.MustCompile(`^\s?` + number)
 	numberBefore      = regexp.MustCompile(number + `\s?$`)
 
-	// %20-30, 20 - 30%, %20 ile %30, %20'den %30'a, 20 to 30%. isRange looks at the
+	// %20-30, %20/30, 20 - 30%, %20 ile %30, %20'den %30'a, 20 to 30%. isRange looks at the
 	// second number, because "%30 - 3 gün geçerli" is not a range.
 	rangeContinues = regexp.MustCompile(`^` + rangeSign + `(%\s?|yüzde\s)?(\d+)(\s?%|\spercent)?`)
 	rangeStarted   = regexp.MustCompile(`(%\s?|yüzde\s)?(\d+)(\s?%|\spercent)?` + rangeSign + `$`)
 
 	// The words around a limit. This list cannot be complete.
 	limitBefore = regexp.MustCompile(`(?:^|[^\p{L}])(?:up to|as much as|at most|at least|from|starting at|between(?:\s\d+(?:\s?%|\spercent)?\sand)?|` +
-		`en fazla|en çok|en az|azami|asgari|(?:maks|max|m[iı]n)(?:[iı]mum|\.)?)(?:\san?)?\s?$`)
+		`en fazla|en çok|en az|azami|asgari|yaklaşık|(?:maks|max|m[iı]n)(?:[iı]mum|\.)?)(?:\san?)?\s?$`)
 	limitAfter = regexp.MustCompile(`^(?:` +
 		// %50'ye varan, %50 indirime varan, %50 indirim oranına ulaşan
 		`\s?['’]?\p{L}*(?:\s\p{L}+)?\s(?:varan|ulaşan)` +
-		// %50'yi bulan. Must follow directly: "%30 indirimle aradığını bulan" is no limit.
-		`|(?:\s?['’]?\p{L}{1,4}|\sindirim[ei])\s(?:bulan|aşan|çıkan)` +
+		// %50'yi bulan, %30'un üzerinde. Must follow directly: "%30 indirimle aradığını
+		// bulan" is no limit.
+		`|(?:\s?['’]?\p{L}{1,4}|\sindirim[ei])\s(?:bulan|aşan|çıkan|ulaşıyor|varıyor|altında|üzerinde)` +
 		// %50'ye kadar. Also directly: "%30 indirim yarına kadar" is about the time.
 		`|(?:['’]\p{L}{1,4}|\s?y?[ea]|\sindirime)\skadar` +
-		// %20'den başlayan, but not "%30 bugün başlayan"
-		`|(?:\s?['’]?(?:l[ae]r)?|\sindirim)[dt][ae]n\sbaşlayan` +
+		// %20'den başlayan, %20'den fazla, but not "%30 bugün başlayan"
+		`|(?:\s?['’]?(?:l[ae]r)?|\sindirim)[dt][ae]n\s(?:başlayan|fazla)` +
 		`|\s(?:or more|or less|ve üzeri|ve üstü))`)
 )
 
-const rangeSign = `(?:[-–—]|\s[-–—]\s|\s(?:ile|ila|to)\s|\s?['’]?[dt][ae]n\s)`
+const rangeSign = `(?:[-–—/]|\s[-–—]\s|\s(?:ile|ila|to)\s|\s?['’]?[dt][ae]n\s)`
 
 // normalize makes texts comparable that only differ in case, spaces or encoding.
 func normalize(text string) string {
