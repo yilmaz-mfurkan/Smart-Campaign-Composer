@@ -44,6 +44,11 @@ func TestTimeLimitsFitTogether(t *testing.T) {
 	if w.worker.finishTimeout <= w.worker.provider.timeout {
 		t.Errorf("a stopping worker waits %s, less than a request can take", w.worker.finishTimeout)
 	}
+
+	// The checks run one after the other, so a blocked one delays all the others.
+	if limit := w.worker.checkTimeout; limit <= 0 || limit > 5*time.Second {
+		t.Errorf("a periodic check can take %s, want at most 5s", limit)
+	}
 }
 
 // One channel hangs. It may use all of its own senders and not one more, and none of
