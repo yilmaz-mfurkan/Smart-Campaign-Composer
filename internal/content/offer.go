@@ -162,9 +162,9 @@ const (
 // legitimate text.
 func CheckOffer(channel string, m Message, percent int) (problems []Problem) {
 	mentioned := false
-	for _, f := range fields(channel, m) {
+	for _, f := range Fields(channel, m) {
 		wrong := false
-		for _, p := range percentages(normalize(f.text)) {
+		for _, p := range percentages(normalize(f.Text)) {
 			if p.clear && p.value == percent {
 				mentioned = true
 			} else {
@@ -172,7 +172,7 @@ func CheckOffer(channel string, m Message, percent int) (problems []Problem) {
 			}
 		}
 		if wrong {
-			problems = append(problems, Problem{Code: OfferMismatch, Field: f.name, Meta: map[string]any{"offer": percent}})
+			problems = append(problems, Problem{Code: OfferMismatch, Field: f.Name, Meta: map[string]any{"offer": percent}})
 		}
 	}
 	if percent > 0 && !mentioned && len(problems) == 0 {
@@ -201,12 +201,12 @@ var (
 // Links and phone numbers are the way a hijacked LLM could do the most harm.
 func CheckGenerated(channel string, m Message, percent int) []Problem {
 	problems := CheckOffer(channel, m, percent)
-	for _, f := range fields(channel, m) {
-		if link.MatchString(strings.ToLower(f.text)) {
-			problems = append(problems, Problem{Code: "link", Field: f.name})
+	for _, f := range Fields(channel, m) {
+		if link.MatchString(strings.ToLower(f.Text)) {
+			problems = append(problems, Problem{Code: "link", Field: f.Name})
 		}
-		if phoneNumber.MatchString(f.text) {
-			problems = append(problems, Problem{Code: "phone_number", Field: f.name})
+		if phoneNumber.MatchString(f.Text) {
+			problems = append(problems, Problem{Code: "phone_number", Field: f.Name})
 		}
 	}
 	return problems

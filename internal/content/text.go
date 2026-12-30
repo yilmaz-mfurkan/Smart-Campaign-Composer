@@ -45,20 +45,19 @@ func Length(text string) int {
 // Personalize replaces the variables with the values of a customer. Lengths,
 // previews and the messages that are sent all use it, so they cannot differ.
 func Personalize(text string, c Customer) string {
+	// singleSpaces also removes line breaks. In the subject of an email, a line
+	// break in a name could add another header.
+	//
 	// The replacer goes through the text once. A customer whose name is
 	// "{{city}}" is therefore not expanded again.
 	text = strings.NewReplacer(
-		"{{first_name}}", oneLine(c.FirstName),
-		"{{last_name}}", oneLine(c.LastName),
-		"{{city}}", oneLine(c.City),
+		"{{first_name}}", singleSpaces(c.FirstName),
+		"{{last_name}}", singleSpaces(c.LastName),
+		"{{city}}", singleSpaces(c.City),
 	).Replace(text)
 	// Last, because a value can change the letter before it.
 	return norm.NFC.String(text)
 }
-
-// oneLine also removes line breaks. In the subject of an email, a line break in a
-// name could add another header.
-func oneLine(value string) string { return strings.Join(strings.Fields(value), " ") }
 
 // Render returns the final message for one customer. The body of an email is
 // HTML. The marketer writes plain text, so everything in it is escaped.
@@ -83,15 +82,15 @@ var (
 // CheckText returns the problems of a text that do not depend on the customers.
 // They are the same for generated and for edited text, and block the approval.
 func CheckText(channel string, m Message) (problems []Problem) {
-	for _, f := range fields(channel, m) {
-		if strings.TrimSpace(f.text) == "" {
-			problems = append(problems, Problem{Code: "content_missing", Field: f.name})
+	for _, f := range Fields(channel, m) {
+		if strings.TrimSpace(f.Text) == "" {
+			problems = append(problems, Problem{Code: "content_missing", Field: f.Name})
 			continue
 		}
 		// Any brace is a problem. A customer should never read "{first_name}", and
 		// a brace on purpose is unlikely in a message.
-		if found := leftover.FindAllString(knownVariable.ReplaceAllString(f.text, " "), -1); len(found) > 0 {
-			problems = append(problems, Problem{Code: "unknown_variable", Field: f.name, Meta: map[string]any{"values": found}})
+		if found := leftover.FindAllString(knownVariable.ReplaceAllString(f.Text, " "), -1); len(found) > 0 {
+			problems = append(problems, Problem{Code: "unknown_variable", Field: f.Name, Meta: map[string]any{"values": found}})
 		}
 	}
 	if channel == Email && strings.ContainsAny(m.Subject, "\r\n") {
@@ -100,12 +99,17 @@ func CheckText(channel string, m Message) (problems []Problem) {
 	return problems
 }
 
-type field struct{ name, text string }
+// Field is one text of a channel. Its limit applies to the personalized text.
+type Field struct {
+	Name  string
+	Text  string
+	Limit int
+}
 
-// fields returns the texts a channel has.
-func fields(channel string, m Message) []field {
+// Fields returns the texts a channel has.
+func Fields(channel string, m Message) []Field {
 	if channel == Email {
-		return []field{{"email.subject", m.Subject}, {"email.body", m.Body}}
+		return []Field{{"email.subject", m.Subject, 80}, {"email.body", m.Body, 5000}}
 	}
-	return []field{{channel + ".body", m.Body}}
+	return []Field{{channel + ".body", m.Body, 160}}
 }
