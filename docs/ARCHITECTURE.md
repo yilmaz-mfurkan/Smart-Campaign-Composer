@@ -220,6 +220,7 @@ Input is the brief (at most 2,000 characters) and any earlier answers. For "Anno
 |---|---|---|---|
 | `q1` to `q3` | `audience` | The LLM found something unclear about the audience | `a`, `b`, `c` |
 | `audience` | `audience` | There are no conditions and no questions about them | `all`: every customer |
+| `changed` | `audience` | A later analysis contradicts what was settled before (see below) | `earlier` and `new`. A side that would select everyone is `all` instead |
 | `confirm` | `audience` | The mock LLM analyzed a brief that is not an example | `yes` |
 | `offer` | `offer` | The offer is unclear or not proven | `flat_50` for each possible value, or `none` |
 | `unsupported` | `unsupported` | The brief contains criteria we cannot select by | `continue` without them |
@@ -244,10 +245,28 @@ The answers to one round:
 - **An own `text`** (at most 500 characters) is possible for every question and starts another analysis. There are at most three rounds. In the last one, only options and a manual rule are accepted. Another percentage is an own text, or an edit during the review.
 - **`rule`** is a complete rule from the editor, such as `{ "scope": "SEGMENT", "conditions": [...] }`. It is checked like every rule of a marketer. It replaces the questions of the kind `audience` and nothing else, so the offer and the unsupported criteria still need their own answers.
 - **An empty rule never means every customer.** That takes the scope `ALL_CUSTOMERS` in a rule from the editor, or the option `all`. A missing scope is an error.
-- **Decisions stay.** A chosen offer, a manual rule and accepted criteria are not asked again after another analysis, and the LLM cannot change them. New unsupported criteria are asked about. Only the option `all` is dropped if the next analysis finds conditions, because it answered "there are none".
+- **Decisions stay.** A chosen offer, a manual rule and accepted criteria are not asked again after another analysis, and the LLM cannot change them. Unsupported criteria are compared as a whole, without case and spaces, so accepting "exclude non vip customers" does not accept "vip customers".
 - **The history keeps every round** as it was asked and answered. Later changes of the rule or the offer do not touch it.
 
-**Recipient counts** depend on all answers together. `Combinations` returns the rule for each combination, at most 27, so the UI can show the right number for every selection. Counting them is planned.
+**The audience never changes silently between rounds.** The LLM reads the brief again in every round and can forget or change a condition. After each round, the backend therefore remembers the conditions as settled: those the marketer chose, and those the LLM was certain about. It compares the next analysis with them (`Decisions.protect`):
+
+| The next analysis | Result |
+|---|---|
+| Repeats a condition, or adds one of a new type | Accepted |
+| Leaves out a condition the marketer chose | It is added again |
+| Leaves out a condition from the brief | Question `changed` |
+| Changes a value (30 to 90 days) | Question `changed` |
+| Returns a type of condition the marketer decided against, such as the option that was not chosen | Question `changed` |
+| Finds conditions after the answer `all` | Question `changed`, unless it asks about the audience anyway |
+| Asks about the same words of the brief again | The new choice replaces the old one |
+| Asks about other words, and one option lacks a settled condition | The condition is added to that option |
+
+- **It works in the last round.** The question has two options with their own conditions, so no LLM call is needed. A manual rule is possible as well.
+- **An own text decides nothing yet.** What was settled stays until an option or a manual rule replaces it. If the next analysis understood the text, the marketer confirms the change with one click.
+- **A manual rule** replaces everything that was settled.
+- What the marketer typed is not checked in this way. If the LLM ignores an own text, only the marketer can notice it, in the review.
+
+**Recipient counts** depend on all answers together. `Combinations` returns the rule for each combination, so the UI can show the right number for every selection. There are at most 54: three questions with three options, times two for `changed`. That is why all changes are one question. One count takes about 7 ms with the 5,000 demo customers. A combination without any condition is left out, and choosing it is an error. Counting them is planned.
 
 **Assumptions** are listed for each option and for the result (see [Assumptions](#assumptions)). The label of a chosen option counts as read, so "At least 1,000 TL" is no assumption after a click on it. A rule written by the marketer has none.
 
@@ -1108,6 +1127,7 @@ Scenarios about approval, content and the LLM are added together with those part
 | Two options that are valid alone but not together | The analysis is rejected before the marketer sees it |
 | Answers to an earlier round, or to an analysis that was repeated | Rejected, and nothing changes |
 | Empty rule or rule without a scope from the editor | Rejected. It never becomes "every customer" |
+| A later analysis forgets a selected or certain condition, changes it or returns the rejected one, also in the last round | The selection stays, or the marketer decides. No additional LLM call |
 | Manual rule while the offer or unsupported criteria are open | Rejected until they are answered |
 | Generated JSON is cut at any byte, also inside a letter or an escape | The streamed pieces add up to the stored text |
 | Hostile LLM output | Guarantees G1 to G6 hold (see [Prompt injection](#prompt-injection)) |

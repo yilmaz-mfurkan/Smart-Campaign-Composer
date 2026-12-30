@@ -64,6 +64,7 @@ Breaking one of these is a bug even if all tests pass.
 - `segment.Rule{}` is not "all customers". A rule that cannot be turned into SQL is an error. Never leave a condition out, because that makes the audience larger.
 - LLM output is read with `segment.ParseSegment` or `ParseParts`. `segment.Parse` and `ParseJSON` can return "all customers" and must not appear in `internal/llm`.
 - Only text the marketer typed is evidence for an offer. The label of a clicked option was written by the LLM.
+- An analysis after the first round never decides alone. Pass it through `Decisions.protect`, or a condition that the LLM forgot makes the audience larger.
 - `delivery` must not import `campaign`, because that package imports `llm`.
 - Money is whole kuruş in Go and `numeric` in Postgres, never a float.
 - Two statements in one transaction can see different data. Counts and members of a snapshot must come from one statement.

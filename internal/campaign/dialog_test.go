@@ -365,8 +365,9 @@ func TestDecisionsSurviveAnotherAnalysis(t *testing.T) {
 	c := newConversation(t)
 	c.answer(submit("round-1", q1a+","+q2text+`,{"question":"offer","option":"flat_50"},`+without))
 	r := c.receive("round-2", output(`[{"type":"city","in":["İstanbul"]},{"type":"total_spent","min":2000}]`, unclearOffer, women), false)
-	c.wantRule(r, segment.Segment, `[{"type":"city","in":["İstanbul"]},{"type":"total_spent","min":2000}]`)
-	if r.Intent.OfferPercent != 50 || len(r.Assumptions) != 0 {
+	// The cart was selected in the first round, so it stays although it is missing.
+	c.wantRule(r, segment.Segment, `[{"type":"abandoned_cart","within_days":30},{"type":"city","in":["İstanbul"]},{"type":"total_spent","min":2000}]`)
+	if r.Intent.OfferPercent != 50 || fmt.Sprint(r.Assumptions) != "[{abandoned_cart within_days 30}]" {
 		t.Errorf("got %+v", r)
 	}
 
@@ -387,14 +388,29 @@ func TestDecisionsSurviveAnotherAnalysis(t *testing.T) {
 	}
 }
 
-// "All customers" was the answer to "there are no conditions". If the own text of
-// the marketer adds some, the smaller audience must win.
-func TestAllCustomersEndsWithNewConditions(t *testing.T) {
-	c := &conversation{T: t, brief: "Yüzde elliye varan indirim"}
-	c.receive("round-1", output(`[]`, unclearOffer, `[]`), false)
-	c.answer(submit("round-1", `{"question":"audience","option":"all"},{"question":"offer","text":"%20, sadece Ankara"}`))
+// "All customers" was the answer to "there are no conditions". If a later analysis
+// finds some, neither may win silently.
+func TestAllCustomersAgainstNewConditions(t *testing.T) {
+	const ankara = `[{"type":"city","in":["Ankara"]}]`
 	offer := `{"type":"percent","value":20,"evidence":"%20"}`
-	c.wantRule(c.receive("round-2", output(`[{"type":"city","in":["Ankara"]}]`, offer, `[]`), false), segment.Segment, `[{"type":"city","in":["Ankara"]}]`)
+	start := func() *conversation {
+		c := &conversation{T: t, brief: "Yüzde elliye varan indirim"}
+		c.receive("round-1", output(`[]`, unclearOffer, `[]`), false)
+		c.answer(submit("round-1", `{"question":"audience","option":"all"},{"question":"offer","text":"%20, sadece Ankara"}`))
+		return c
+	}
+	for option, want := range map[string][2]string{"all": {segment.AllCustomers, `[]`}, "new": {segment.Segment, ankara}} {
+		c := start()
+		c.receive("round-2", output(ankara, offer, `[]`), false)
+		c.wantQuestions("changed")
+		c.wantRule(c.answer(submit("round-2", `{"question":"changed","option":"`+option+`"}`)), want[0], want[1])
+	}
+
+	// Questions about the audience ask for a new decision anyway.
+	c := start()
+	c.receive("round-2", output(ankara, offer, `[]`, spentQuestion), false)
+	c.wantQuestions("q1")
+	c.wantRule(c.answer(submit("round-2", q1a)), segment.Segment, `[{"type":"city","in":["Ankara"]},{"type":"total_spent","min":1000}]`)
 
 	c = &conversation{T: t, brief: "Yüzde elliye varan indirim"}
 	c.receive("round-1", output(`[]`, unclearOffer, `[]`), false)

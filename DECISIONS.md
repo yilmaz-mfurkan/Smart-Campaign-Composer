@@ -215,6 +215,8 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 - **Assumptions** are found by code and not reported by the LLM. In our own examples, both options used 30 days that the brief never mentioned, and the list of assumptions was empty.
 - **IDs** come from the backend. Those of the LLM could collide with the questions of the backend.
 - **The rule editor** is available in every round and not only after the third.
+- **Conditions are protected between rounds.** At first, only the label of a chosen option was given to the next analysis. If the LLM forgot it, the audience became larger without a word, and one of our tests even expected that. The backend now keeps selections itself, and asks if a later analysis contradicts them or the brief conditions. The price is one more click when the marketer wanted the change, such as "Ankara instead of İstanbul".
+- **All contradictions are one question.** One for each condition would double the combinations every time, and all of them are counted. The marketer who wants to mix both sides uses the rule editor.
 
 **Example:** "Added to cart but did not purchase in the last 30 days" can mean no purchase *after the cart addition* or no purchase *at all in 30 days*. The marketer sees both options with recipient counts, and the first is recommended because the reminder is about that cart.
 

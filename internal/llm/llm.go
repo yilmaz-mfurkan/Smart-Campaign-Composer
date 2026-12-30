@@ -5,6 +5,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"strings"
 
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/content"
@@ -31,6 +32,9 @@ type Reply struct {
 type AnalysisInput struct {
 	Brief   string
 	Answers []Answer // oldest first
+	// Settled are the conditions the marketer has seen or chosen in earlier rounds.
+	// The model should keep them, but the backend does not depend on that.
+	Settled jsontext.Value
 
 	// Only for the corrective call.
 	Previous []byte

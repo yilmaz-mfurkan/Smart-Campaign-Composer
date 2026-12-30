@@ -34,11 +34,16 @@ type Round struct {
 // Decisions are answers of the marketer that a later analysis cannot change.
 type Decisions struct {
 	Rule jsontext.Value `json:"rule,omitzero"` // from the editor, as Rule.JSON writes it
-	// EveryCustomer is the answer to "there are no conditions". Unlike a rule from
-	// the editor, it no longer fits once there are some.
-	EveryCustomer bool     `json:"every_customer,omitzero"`
-	OfferPercent  *int     `json:"offer_percent,omitzero"` // 0: no offer
-	Unsupported   []string `json:"unsupported,omitzero"`   // continue without these
+	// EveryCustomer is an explicit answer. If a later analysis finds conditions, the
+	// marketer decides again.
+	EveryCustomer bool      `json:"every_customer,omitzero"`
+	Settled       []Settled `json:"settled,omitzero"`
+	// Removed are the types of conditions the marketer decided against: the option
+	// that was not chosen, or a condition dropped in a conflict. They only come back
+	// with another decision.
+	Removed      []string `json:"removed,omitzero"`
+	OfferPercent *int     `json:"offer_percent,omitzero"` // 0: no offer
+	Unsupported  []string `json:"unsupported,omitzero"`   // continue without these
 }
 
 // Clarification is what was understood of a brief and what is still open.
@@ -94,15 +99,19 @@ const (
 
 // Codes of the questions and options of the backend.
 const (
-	NoConditions  = "no_conditions"
-	Confirm       = "confirm_understanding"
-	OfferUnclear  = "offer_unclear"
-	NotSupported  = "criteria_not_supported"
-	EveryCustomer = "all_customers"
-	Confirmed     = "confirmed"
-	FlatDiscount  = "flat_discount"
-	NoOffer       = "no_offer_in_text"
-	ContinueWith  = "continue_without"
+	NoConditions = "no_conditions"
+	// ConditionsChanged asks whether the earlier or the new conditions count.
+	ConditionsChanged = "conditions_changed"
+	KeepEarlier       = "keep_earlier"
+	UseNew            = "use_new"
+	Confirm           = "confirm_understanding"
+	OfferUnclear      = "offer_unclear"
+	NotSupported      = "criteria_not_supported"
+	EveryCustomer     = "all_customers"
+	Confirmed         = "confirmed"
+	FlatDiscount      = "flat_discount"
+	NoOffer           = "no_offer_in_text"
+	ContinueWith      = "continue_without"
 )
 
 // Submission is what the marketer sends for one clarification.
@@ -176,16 +185,19 @@ func (d *Dialog) Receive(brief, analysisID string, a llm.Analysis, confirm bool)
 	if err != nil {
 		return nil, fmt.Errorf("receive analysis: %w", err)
 	}
+	var changed *Question
+	if d.Decisions.Rule == nil {
+		if a, changed, err = d.Decisions.protect(a); err != nil {
+			return nil, fmt.Errorf("receive analysis: %w", err)
+		}
+	}
 	c := Clarification{
 		ID: analysisID, Round: len(d.History) + 1,
 		Conditions: a.Conditions, Channels: a.Channels, Intent: intent, Offer: a.Offer,
 	}
-	// Keeping this would ignore the conditions the marketer wrote in the meantime.
-	if len(a.Questions) > 0 || !isEmptyList(a.Conditions) {
-		d.Decisions.EveryCustomer = false
-	}
-	if d.Decisions.Rule == nil && !d.Decisions.EveryCustomer {
-		c.Questions = audienceQuestions(brief, d.typed(), a, confirm)
+	everyone := d.Decisions.EveryCustomer && changed == nil && len(a.Questions) == 0
+	if d.Decisions.Rule == nil && !everyone {
+		c.Questions = audienceQuestions(brief, d.typed(), a, changed, confirm)
 	}
 	if d.Decisions.OfferPercent == nil && (a.Offer.Status == llm.OfferUnclear || a.Offer.Status == llm.OfferUnproven) {
 		c.Questions = append(c.Questions, offerQuestion(a.Offer))
@@ -213,15 +225,18 @@ func isEmptyList(conditions jsontext.Value) bool {
 // undecided returns the criteria the marketer has not decided about yet.
 func (d *Dialog) undecided(criteria []string) (open []string) {
 	for _, c := range criteria {
-		if !content.Contains(c, d.Decisions.Unsupported...) {
+		if !slices.ContainsFunc(d.Decisions.Unsupported, func(accepted string) bool { return content.Same(c, accepted) }) {
 			open = append(open, c)
 		}
 	}
 	return open
 }
 
-func audienceQuestions(brief string, typed []string, a llm.Analysis, confirm bool) (questions []Question) {
+func audienceQuestions(brief string, typed []string, a llm.Analysis, changed *Question, confirm bool) (questions []Question) {
 	texts := append([]string{brief}, typed...)
+	if changed != nil {
+		questions = append(questions, *changed)
+	}
 	for i, q := range a.Questions {
 		question := Question{ID: fmt.Sprintf("q%d", i+1), Kind: AboutAudience, Text: q.Text, Quote: q.Quote}
 		for j, o := range q.Options {
@@ -301,14 +316,29 @@ func (d *Dialog) Answer(brief string, s Submission, at time.Time) (*Resolution, 
 			next.Decisions.OfferPercent = &option.Percent
 		case option.Code == ContinueWith:
 			next.Decisions.Unsupported = append(slices.Clone(next.Decisions.Unsupported), q.Criteria...)
-		case option.Code == EveryCustomer:
-			next.Decisions.EveryCustomer = true
+		}
+	}
+	if s.Rule != nil {
+		next.Decisions.EveryCustomer, next.Decisions.Settled, next.Decisions.Removed = false, nil, nil
+	} else {
+		var err error
+		if next.Decisions, err = next.Decisions.settle(c, answers); err != nil {
+			return nil, fmt.Errorf("answer: %w", err)
 		}
 	}
 	var r *Resolution
 	if !needsAnalysis {
 		var err error
-		if r, err = next.resolve(brief, c, answers); err != nil {
+		r, err = next.resolve(brief, c, answers)
+		// Possible in rare combinations with a condition the marketer dropped earlier.
+		var problems segment.InvalidRule
+		if errors.As(err, &problems) {
+			for _, p := range problems {
+				invalid = append(invalid, content.Problem(p))
+			}
+			return nil, invalid
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -452,7 +482,7 @@ var inWords = map[string]string{
 // chosen options of the LLM. Answers to questions of the backend are decisions, so
 // the LLM does not need them.
 func (d Dialog) AnalysisInput(brief string) llm.AnalysisInput {
-	in := llm.AnalysisInput{Brief: brief}
+	in := llm.AnalysisInput{Brief: brief, Settled: d.Decisions.settledJSON()}
 	for _, round := range d.History {
 		for _, q := range round.Clarification.Questions {
 			for _, a := range round.Submission.Answers {
@@ -478,38 +508,47 @@ type Combination struct {
 	Rule   segment.Rule
 }
 
+// MaxCombinations is the most that Combinations returns: three questions of the LLM
+// with three options, and the one question about changed conditions.
+const MaxCombinations = 3 * 3 * 3 * 2
+
 // Combinations returns every way to answer the questions about the audience. The
 // audience is counted for each of them, so a number on the screen stays correct
 // when another answer changes.
 func (c Clarification) Combinations() (list []Combination, err error) {
-	var questions []Question // those of the LLM
+	var questions []Question
 	var options []int
-	asksAudience := false
 	for _, q := range c.Questions {
-		switch {
-		case q.Kind != AboutAudience:
-			continue
-		case q.Code == NoConditions:
-			everyone, err := segment.Parse(segment.AllCustomers, nil)
-			return []Combination{{Choice: map[string]string{q.ID: q.Options[0].ID}, Rule: everyone}}, err
-		case q.Code == "":
+		if q.Kind == AboutAudience {
 			questions = append(questions, q)
 			options = append(options, len(q.Options))
 		}
-		asksAudience = true
 	}
-	if !asksAudience {
+	if len(questions) == 0 {
 		return nil, nil
 	}
 	for choice := range llm.Choices(options) {
 		combination := Combination{Choice: map[string]string{}}
 		parts := [][]byte{c.Conditions}
+		everyone := false
 		for i, option := range choice {
 			o := questions[i].Options[option]
 			combination.Choice[questions[i].ID] = o.ID
-			parts = append(parts, o.Conditions)
+			everyone = everyone || o.Code == EveryCustomer
+			if o.Conditions != nil {
+				parts = append(parts, o.Conditions)
+			}
 		}
-		if combination.Rule, err = segment.ParseParts(parts...); err != nil {
+		if everyone {
+			combination.Rule, err = segment.Parse(segment.AllCustomers, nil)
+		} else {
+			combination.Rule, err = segment.ParseParts(parts...)
+		}
+		var invalid segment.InvalidRule
+		if errors.As(err, &invalid) {
+			continue // Answer rejects it as well
+		}
+		if err != nil {
 			return nil, fmt.Errorf("combinations: %w", err)
 		}
 		list = append(list, combination)

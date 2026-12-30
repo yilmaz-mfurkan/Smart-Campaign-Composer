@@ -2,6 +2,7 @@ package segment
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -316,6 +317,25 @@ func TestParseParts(t *testing.T) {
 		}
 		if r, err := ParseParts(parts...); err == nil || err.Error() != tt.want || r.scope != "" {
 			t.Errorf("%s: got %+v, error %v, want %s", name, r, err, tt.want)
+		}
+	}
+}
+
+func TestSplit(t *testing.T) {
+	list, err := Split([]byte(`[{"type":"city","in":["izmir","ankara"]},{"type":"total_spent","min":1000.00}]`))
+	want := []Single{
+		{Type: "city", JSON: []byte(`{"type":"city","in":["Ankara","İzmir"]}`)},
+		{Type: "total_spent", JSON: []byte(`{"type":"total_spent","min":1000}`)},
+	}
+	if err != nil || !reflect.DeepEqual(list, want) {
+		t.Errorf("got %s, error %v", list, err)
+	}
+	if list, err := Split([]byte(`[]`)); err != nil || len(list) != 0 {
+		t.Errorf("empty list: got %v, error %v", list, err)
+	}
+	for _, data := range []string{``, `null`, `{}`, `[{"type":"city","in":["Paris"]}]`} {
+		if list, err := Split([]byte(data)); err == nil || list != nil {
+			t.Errorf("%q: got %v, error %v", data, list, err)
 		}
 	}
 }

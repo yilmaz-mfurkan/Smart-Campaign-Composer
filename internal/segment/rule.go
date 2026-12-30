@@ -315,3 +315,37 @@ func ParseParts(parts ...[]byte) (Rule, error) {
 	}
 	return ParseSegment(joined)
 }
+
+// Single is one condition of a list, in normal form. Two of them are equal if
+// their JSON is.
+type Single struct {
+	Type string
+	JSON jsontext.Value
+}
+
+// Split returns the conditions of a list one by one. Unlike a rule, the list can
+// be empty.
+func Split(data []byte) (list []Single, err error) {
+	var raw []jsontext.Value
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
+		return nil, InvalidRule{{Code: codeInvalidJSON, Field: "conditions"}}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	rule, err := ParseSegment(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range rule.conditions {
+		normal, err := Rule{scope: Segment, conditions: []condition{c}}.ConditionsJSON()
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(normal, &raw); err != nil {
+			return nil, err
+		}
+		list = append(list, Single{Type: c.kind, JSON: raw[0]})
+	}
+	return list, nil
+}
