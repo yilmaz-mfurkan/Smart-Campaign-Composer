@@ -59,9 +59,11 @@ type Decisions struct {
 type Clarification struct {
 	// ID is the ID of the analysis. A round number would not be enough, because an
 	// analysis that is repeated has the same one.
-	ID         string         `json:"id"`
-	Round      int            `json:"round"`
-	Conditions jsontext.Value `json:"conditions"`
+	ID    string `json:"id"`
+	Round int    `json:"round"`
+	// OwnTextAllowed is false in the last round. An own text needs another analysis.
+	OwnTextAllowed bool           `json:"own_text_allowed"`
+	Conditions     jsontext.Value `json:"conditions"`
 	// Assumptions are the values in Conditions that the marketer never wrote. Those
 	// of an option are with the option.
 	Assumptions []segment.Assumption `json:"assumptions"`
@@ -69,7 +71,7 @@ type Clarification struct {
 	Intent      jsontext.Value       `json:"intent"`
 	Offer       llm.Offer            `json:"offer"`
 	Questions   []Question           `json:"questions"`
-	Counts      *Counts              `json:"counts,omitzero"`
+	Counts      *Counts              `json:"counts"` // null without a question about the audience
 }
 
 // Question is a question to the marketer. Those of the LLM have a text, and those
@@ -205,7 +207,7 @@ func (d *Dialog) Receive(brief, analysisID string, a llm.Analysis, confirm bool)
 		}
 	}
 	c := Clarification{
-		ID: analysisID, Round: len(d.History) + 1,
+		ID: analysisID, Round: len(d.History) + 1, OwnTextAllowed: len(d.History)+1 < maxRounds,
 		Conditions: a.Conditions, Channels: a.Channels, Intent: intent, Offer: a.Offer,
 	}
 	everyone := d.Decisions.EveryCustomer && changed == nil && len(a.Questions) == 0
@@ -414,7 +416,7 @@ func (c Clarification) check(s Submission) (answers map[string]Answer, invalid I
 			report("too_long", q.ID, map[string]any{"limit": maxOwnText})
 		case strings.ContainsFunc(a.Text, func(r rune) bool { return unicode.IsControl(r) && !unicode.IsSpace(r) }):
 			report("control_character", q.ID, nil)
-		case c.Round >= maxRounds:
+		case !c.OwnTextAllowed:
 			report("last_round", q.ID, map[string]any{"limit": maxRounds})
 		}
 	}

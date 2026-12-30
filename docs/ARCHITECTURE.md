@@ -1027,7 +1027,7 @@ Each side owns its schema. `setup` migrates only the application database, and t
 - **`version` rises with every change a person requests**, including starting a generation. Results that arrive in the background do not raise it. An edit of the SMS is therefore not rejected because the email finished.
 - **`read_at` is the database time at which a state was read.** The client compares `version`, then `read_at`, and ignores the older state. `delivery` events carry both.
 - **One function reads a campaign** for `GET`, for the response to an edit and for SSE, in one read-only `REPEATABLE READ` transaction. Expiry is calculated for `read_at`. After a change, the state is read after the commit.
-- **Reads of one campaign run one at a time.** A lock in the API is taken before the transaction starts. Otherwise a transaction could start earlier but take its snapshot later, and an older state would carry the later `read_at`. A waiting read holds no database connection and respects the time limit of its request. A Postgres advisory lock inside the transaction would not help, because the statement that waits for it already fixes the snapshot.
+- **Only one read starts at a time.** Postgres decides in the first statement of the transaction what it sees, so that statement also reads `read_at`. A lock in the API is taken before the transaction and given back after that statement. Otherwise a read could see an older state and still carry the later `read_at`. A waiting read holds no database connection and respects the time limit of its request. A Postgres advisory lock inside the transaction would not help, because the statement that waits for it already fixes the snapshot.
 
 ### Review requests
 
@@ -1051,8 +1051,8 @@ Each side owns its schema. `setup` migrates only the application database, and t
 - **Closed tab:** generation continues in the background.
 - **Unknown campaign:** a normal `404`, before a stream starts.
 - **Shutdown:** open streams end when the shutdown starts, so they cannot delay it.
-- **Delivery counts** are read from Postgres, with one query per watched campaign rather than per viewer.
-- **Slow clients** are disconnected and recover through `state`.
+- **Delivery counts** are read from Postgres. The workers are other processes and cannot tell the API what they sent, so one goroutine per watched campaign reads it once per second while it is sending, however many viewers there are.
+- **Slow clients** are disconnected once 16 events wait for them, and recover through `state`. The same happens if a state cannot be read.
 - **Completed campaigns:** the client closes the connection, because `EventSource` would otherwise reconnect forever.
 
 SSE requires the server write timeout to be disabled for that route and nginx buffering to be off.

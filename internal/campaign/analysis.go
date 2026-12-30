@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,17 +60,23 @@ type Service struct {
 	log   *slog.Logger
 	limit time.Duration
 	every time.Duration
+	// refresh is how often the delivery of a watched campaign is read.
+	refresh time.Duration
 
 	ctx     context.Context // ends all calls
 	stop    context.CancelFunc
 	running sync.WaitGroup
 	cancels sync.Map // generation ID of a text to its context.CancelFunc
+
+	reading  chan struct{} // full while View decides which state it sees
+	watchers watchers
 }
 
 // NewService returns a service. Call Start before the first request.
 func NewService(db *pgxpool.Pool, model Model, log *slog.Logger) *Service {
 	ctx, stop := context.WithCancel(context.Background())
-	return &Service{db: db, model: model, log: log, limit: analysisLimit, every: checkEvery, ctx: ctx, stop: stop}
+	return &Service{db: db, model: model, log: log, limit: analysisLimit, every: checkEvery, refresh: refreshEvery, ctx: ctx, stop: stop,
+		reading: make(chan struct{}, 1), watchers: watchers{campaigns: map[string]*watched{}}}
 }
 
 // Start marks what an earlier process has left behind, and keeps looking for
@@ -96,7 +103,10 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-// Close ends all analyses and waits until that is stored.
+// Stop ends all calls and all watching. Requests can still be running.
+func (s *Service) Stop() { s.stop() }
+
+// Close also waits until the end of the calls is stored. No request may be running.
 func (s *Service) Close() {
 	s.stop()
 	s.running.Wait()
@@ -213,6 +223,7 @@ func (s *Service) change(ctx context.Context, campaignID string, f func(c *locke
 	for _, w := range c.start {
 		s.running.Go(func() { s.write(w) })
 	}
+	s.notify(campaignID)
 	return nil
 }
 
@@ -457,7 +468,7 @@ func (s *Service) fail(ctx context.Context, log *slog.Logger, campaignID, analys
 // failStuck ends calls that started longer ago than age. A campaign that is locked is
 // left for the next time, so it cannot block the others.
 func (s *Service) failStuck(ctx context.Context, age time.Duration, code string) error {
-	analyses, err := s.db.Exec(ctx, `
+	analyses, err := s.changedIDs(ctx, `
 		WITH stuck AS (
 			SELECT c.id, g.id AS analysis_id
 			FROM campaigns c JOIN llm_generations g ON g.id = c.current_analysis_id
@@ -468,13 +479,13 @@ func (s *Service) failStuck(ctx context.Context, age time.Duration, code string)
 			SET status = 'failed', error = coalesce(g.error, jsonb_build_object('code', $2::text))
 			FROM stuck WHERE g.id = stuck.analysis_id
 		)
-		UPDATE campaigns c SET status = 'analysis_failed' FROM stuck WHERE c.id = stuck.id`, age.Seconds(), code)
+		UPDATE campaigns c SET status = 'analysis_failed' FROM stuck WHERE c.id = stuck.id RETURNING c.id`, age.Seconds(), code)
 	if err != nil {
 		return fmt.Errorf("fail stuck analyses: %w", err)
 	}
 	// A text can end between the search and the lock. The update then sees its new
 	// row, which has no generation any more, and leaves it alone.
-	texts, err := s.db.Exec(ctx, `
+	texts, err := s.changedIDs(ctx, `
 		WITH stuck AS (
 			SELECT g.id
 			FROM campaigns c
@@ -490,12 +501,25 @@ func (s *Service) failStuck(ctx context.Context, age time.Duration, code string)
 		UPDATE campaign_contents t
 		SET status = CASE WHEN t.body IS NULL THEN 'incomplete' ELSE 'ready' END,
 		    current_generation_id = NULL, last_error = jsonb_build_object('code', $2::text)
-		FROM stuck WHERE t.current_generation_id = stuck.id AND t.status = 'generating'`, age.Seconds(), code)
+		FROM stuck WHERE t.current_generation_id = stuck.id AND t.status = 'generating' RETURNING t.campaign_id`, age.Seconds(), code)
 	if err != nil {
 		return fmt.Errorf("fail stuck texts: %w", err)
 	}
-	if n := analyses.RowsAffected() + texts.RowsAffected(); n > 0 {
+	changed := slices.Concat(analyses, texts)
+	for _, id := range changed {
+		s.notify(id)
+	}
+	if n := len(changed); n > 0 {
 		s.log.Warn("calls did not end", "count", n, "code", code)
 	}
 	return nil
+}
+
+// changedIDs runs a statement that returns the IDs of the campaigns it changed.
+func (s *Service) changedIDs(ctx context.Context, sql string, args ...any) ([]string, error) {
+	rows, err := s.db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

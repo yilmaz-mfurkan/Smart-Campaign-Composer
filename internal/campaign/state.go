@@ -154,7 +154,7 @@ func (c *locked) check(version int, statuses ...string) error {
 // the transaction, which is before it waited for the lock.
 func (c *locked) now(ctx context.Context) (now time.Time, err error) {
 	err = c.tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now)
-	return now, err
+	return now.UTC(), err
 }
 
 // save stores everything except the snapshot.

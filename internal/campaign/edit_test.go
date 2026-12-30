@@ -156,6 +156,7 @@ func TestSnapshotUsesWhatIsTrueAfterTheLock(t *testing.T) {
 	s := newServiceTest(t, says(output(inAnkaraRule, twenty, `[]`)))
 	s.mustCreate(ankaraBrief)
 	s.wait(InReview)
+	s.waitText("sms", Ready) // storing it needs the same lock
 
 	ctx := context.Background()
 	tx, err := s.testCampaign.db.Begin(ctx)
@@ -199,6 +200,7 @@ func TestEditAndRefreshAtTheSameTime(t *testing.T) {
 	s := newServiceTest(t, says(output(inAnkaraRule, twenty, `[]`)))
 	s.mustCreate(ankaraBrief)
 	s.wait(InReview)
+	s.waitText("sms", Ready) // storing it needs the same lock
 	var refused atomic.Int32
 	testdb.Overlap(t, s.testCampaign.db, `SELECT FROM campaigns FOR UPDATE`, 2, func(i int) {
 		var err error

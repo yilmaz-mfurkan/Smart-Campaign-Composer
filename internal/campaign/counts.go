@@ -41,6 +41,7 @@ func CountCombinations(ctx context.Context, db *pgxpool.Pool, c Clarification) (
 		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&counts.ReferenceTime); err != nil {
 			return fmt.Errorf("count combinations: %w", err)
 		}
+		counts.ReferenceTime = counts.ReferenceTime.UTC()
 		for _, combination := range combinations {
 			a, err := CountAudience(ctx, tx, combination.Rule, counts.ReferenceTime)
 			if err != nil {
