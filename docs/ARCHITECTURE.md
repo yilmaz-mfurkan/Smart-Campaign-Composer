@@ -348,7 +348,9 @@ Other offers, such as "100 TL indirim" or free shipping, are described in `messa
 
 ### Offer
 
-Percentages are found by their digits: `%30`, `30%`, `yüzde 30` and `30 percent`. Everything else that looks like a percentage is **unclear**: words ("yüzde otuz"), decimals, ranges ("%20-30") and upper limits ("%50'ye varan").
+Percentages are found by their digits: `%30`, `30%`, `yüzde 30` and `30 percent`. Everything else that looks like a percentage is **unclear**: words ("yüzde otuz"), decimals, ranges ("%20-30", "%20 ile 30 arası"), upper limits ("%50'ye varan", "maksimum %50") and lower limits ("en az %20"). A deadline is not a limit: "%30 indirim yarına kadar" is a flat 30.
+
+The words for limits are a list, and a list cannot be complete. A wording that is missing is read as a flat offer. The marketer still sees the offer before the approval.
 
 | Evidence of the LLM | Result |
 |---|---|

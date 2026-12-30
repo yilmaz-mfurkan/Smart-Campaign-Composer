@@ -30,15 +30,27 @@ var (
 	numberAfter       = regexp.MustCompile(`^\s?` + number)
 	numberBefore      = regexp.MustCompile(number + `\s?$`)
 
-	// %20-30, 20-30%, %20 - %30
-	rangeContinues = regexp.MustCompile(`^(?:[-–—]|\s[-–—]\s)(?:%\s?|yüzde\s)?\d`)
-	rangeStarted   = regexp.MustCompile(`\d%?(?:[-–—]|\s[-–—]\s)$`)
+	// %20-30, 20 - 30%, %20 ile %30, %20'den %30'a, 20 to 30%. isRange looks at the
+	// second number, because "%30 - 3 gün geçerli" is not a range.
+	rangeContinues = regexp.MustCompile(`^` + rangeSign + `(%\s?|yüzde\s)?(\d+)(\s?%|\spercent)?`)
+	rangeStarted   = regexp.MustCompile(`(%\s?|yüzde\s)?(\d+)(\s?%|\spercent)?` + rangeSign + `$`)
 
-	// %50'ye varan, %50 indirime varan, %50'ye kadar. "kadar" must follow directly,
-	// because "%30 indirim yarına kadar" is about the time.
-	upperLimitAfter  = regexp.MustCompile(`^(?:\s?['’]?\p{L}*(?:\s\p{L}+)?\svaran|(?:['’]\p{L}{1,4}|\s?y?[ea])\skadar)`)
-	upperLimitBefore = regexp.MustCompile(`(?:up to|en fazla|en çok)\s?$`)
+	// The words around a limit. This list cannot be complete.
+	limitBefore = regexp.MustCompile(`(?:^|[^\p{L}])(?:up to|as much as|at most|at least|from|starting at|between(?:\s\d+(?:\s?%|\spercent)?\sand)?|` +
+		`en fazla|en çok|en az|azami|asgari|(?:maks|max|m[iı]n)(?:[iı]mum|\.)?)(?:\san?)?\s?$`)
+	limitAfter = regexp.MustCompile(`^(?:` +
+		// %50'ye varan, %50 indirime varan, %50 indirim oranına ulaşan
+		`\s?['’]?\p{L}*(?:\s\p{L}+)?\s(?:varan|ulaşan)` +
+		// %50'yi bulan. Must follow directly: "%30 indirimle aradığını bulan" is no limit.
+		`|(?:\s?['’]?\p{L}{1,4}|\sindirim[ei])\s(?:bulan|aşan|çıkan)` +
+		// %50'ye kadar. Also directly: "%30 indirim yarına kadar" is about the time.
+		`|(?:['’]\p{L}{1,4}|\s?y?[ea]|\sindirime)\skadar` +
+		// %20'den başlayan, but not "%30 bugün başlayan"
+		`|(?:\s?['’]?(?:l[ae]r)?|\sindirim)[dt][ae]n\sbaşlayan` +
+		`|\s(?:or more|or less|ve üzeri|ve üstü))`)
 )
+
+const rangeSign = `(?:[-–—]|\s[-–—]\s|\s(?:ile|ila|to)\s|\s?['’]?[dt][ae]n\s)`
 
 // normalize makes texts comparable that only differ in case, spaces or encoding.
 func normalize(text string) string {
@@ -80,14 +92,27 @@ func percentages(text string) (found []percentage) {
 		value, err := strconv.Atoi(strings.TrimSpace(digits))
 		before, after = text[:p.start], text[p.end:]
 		p.clear = err == nil &&
-			!rangeContinues.MatchString(after) && !rangeStarted.MatchString(before) &&
-			!upperLimitAfter.MatchString(after) && !upperLimitBefore.MatchString(before)
+			!isRange(rangeContinues.FindStringSubmatch(after), func(other int) bool { return other > value }) &&
+			!isRange(rangeStarted.FindStringSubmatch(before), func(other int) bool { return other < value }) &&
+			!limitAfter.MatchString(after) && !limitBefore.MatchString(before)
 		if p.clear {
 			p.value = value
 		}
 		found = append(found, p)
 	}
 	return found
+}
+
+// isRange decides whether the number next to a percentage makes it a range. It must
+// be a percentage as well, or go up: "%20-30" and "20-30%" are ranges, but
+// "%30 - 3 gün" and "2026 - %30" are not.
+func isRange(match []string, goesUp func(other int) bool) bool {
+	if match == nil {
+		return false
+	}
+	isPercentage := match[1] != "" || match[3] != ""
+	other, err := strconv.Atoi(match[2])
+	return isPercentage || err != nil || goesUp(other)
 }
 
 func isPartOfWord(before, after string) bool {
