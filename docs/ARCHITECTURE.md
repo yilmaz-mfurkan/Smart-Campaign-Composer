@@ -214,7 +214,7 @@ Input is the brief (at most 2,000 characters) and any earlier answers. For "Anno
 
 One call per selected channel. The input is only the validated conditions of the rule, the validated `intent` without its evidence, and the longest value length for each personalization variable. The raw brief and customer data are never sent. The output is `body` for SMS, and `subject` and `body` for email.
 
-Partial text is streamed to the UI as a draft. Validation runs on the complete text, and approval stays blocked until it passes. The "shorten with AI" action uses the same call with the current text and the reason it failed.
+Partial text is streamed to the UI as a draft. `llm.TextReader` takes it out of the JSON while it arrives, wherever the network cuts it, and never shows half a letter or another field. Validation runs on the complete text, and approval stays blocked until it passes. The "shorten with AI" action uses the same call with the current text and the reason it failed.
 
 ### Overwrite protection
 
