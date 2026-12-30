@@ -308,6 +308,8 @@ Queries receive a reference time as a parameter and never call SQL `now()`:
 
 A snapshot stores the exact customers matching the rule, their personalization values and their channel consent at that moment. The review screen shows the matched count and the eligible count per channel.
 
+The number of all customers, the counts and the members come from **one SQL statement**, so they describe the same state of the database even while customers change. If a matched customer is deleted at that moment, the snapshot fails as a whole and can be repeated.
+
 - Changing the rule creates a new snapshot.
 - A snapshot is valid for 15 minutes **before** approval. After that it must be refreshed, the difference is shown (for example `+12 / -8`), and the marketer approves again.
 - After approval the list is fixed. Consent and destination checks can only make it smaller.
@@ -712,6 +714,7 @@ erDiagram
         uuid campaign_id FK
         int rule_version
         timestamptz reference_time
+        int customer_count
         int matched_count
         int sms_count
         int email_count

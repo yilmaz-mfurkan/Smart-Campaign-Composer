@@ -27,8 +27,8 @@ func newCampaignRecords(t *testing.T, db *pgxpool.Pool) campaignRecords {
 		t.Fatal(err)
 	}
 	err = db.QueryRow(ctx, `
-		INSERT INTO audience_snapshots (campaign_id, rule_version, reference_time, matched_count, sms_count, email_count)
-		VALUES ($1, 1, now(), 1, 1, 1) RETURNING id`, r.campaign).Scan(&r.snapshot)
+		INSERT INTO audience_snapshots (campaign_id, rule_version, reference_time, customer_count, matched_count, sms_count, email_count)
+		VALUES ($1, 1, now(), 1, 1, 1, 1) RETURNING id`, r.campaign).Scan(&r.snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
