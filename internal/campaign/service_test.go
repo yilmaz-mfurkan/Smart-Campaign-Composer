@@ -415,8 +415,10 @@ func TestOneCorrectiveCall(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			s := newServiceTest(t, test.steps...)
 			s.mustCreate(ankaraBrief)
-			first := s.load().AnalysisID
 			c := s.wait(test.status)
+			// Not from the campaign: the corrective call may have started already.
+			var first string
+			s.scan(`SELECT id FROM llm_generations ORDER BY started_at LIMIT 1`, nil, &first)
 			calls := s.llm.calls()
 			if len(calls) != 2 || c.Failure != test.failure || c.Version != 1 {
 				t.Fatalf("%d calls, failure %q, version %d", len(calls), c.Failure, c.Version)
@@ -424,7 +426,7 @@ func TestOneCorrectiveCall(t *testing.T) {
 			if in := calls[1]; len(in.Problems) == 0 || in.Problems[0].Code != test.wantProblem || len(in.Previous) == 0 || in.Brief != ankaraBrief {
 				t.Errorf("the corrective call got %+v", in)
 			}
-			if n := s.count(`SELECT count(*) FROM llm_generations`); n != 2 || c.AnalysisID == first && test.status != InReview {
+			if n := s.count(`SELECT count(*) FROM llm_generations`); n != 2 || c.AnalysisID == first {
 				t.Errorf("%d generations, current %s, first %s", n, c.AnalysisID, first)
 			}
 			if test.question != "" && (len(c.Dialog.Current.Questions) != 1 || c.Dialog.Current.Questions[0].ID != test.question || c.Dialog.Current.ID != c.AnalysisID) {
