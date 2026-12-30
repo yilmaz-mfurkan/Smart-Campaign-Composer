@@ -284,6 +284,21 @@ Queries receive a reference time as a parameter and never call SQL `now()`.
 
 `audience_scope` is either `SEGMENT` or `ALL_CUSTOMERS`. `SEGMENT` with no conditions is rejected, and so is `ALL_CUSTOMERS` combined with conditions.
 
+### Validation
+
+| Value | Allowed |
+|---|---|
+| `within_days` | 1 to 3,650, whole days |
+| `in` | One or more of the 81 provinces. Any spelling that differs only in case, accents or the dot of the `i` is accepted and stored in one form |
+| `min`, `max` | At least one of them, 0 to 10,000,000 TL with at most two decimals. `min` alone must be more than 0, because everybody has spent at least nothing |
+| Conditions | Each type at most once. Unknown fields, unknown types and values that belong to another type are rejected |
+
+- **One type for valid rules.** `segment.Rule` has private fields, so other packages can only get a usable one through validation. Rules from the LLM are read by `ParseSegment`, which cannot return `ALL_CUSTOMERS`.
+- **`Rule{}` is not a rule.** Go can always create this empty value. It has no scope, so it cannot be stored or turned into SQL, and it is not equal to any rule.
+- **Money is never a floating point number.** The digits of the JSON number are read into whole kuruş. Postgres compares and adds `numeric` values.
+- **Normal form.** Conditions are sorted by type and cities by name, without repetitions. Two rules that differ only in order or spelling are therefore equal.
+- **Errors** list every problem with a code and a field, and contain no values, so they can be logged. The values are available separately for the response to the marketer.
+
 ### Snapshot
 
 A snapshot stores the exact customers matching the rule, their personalization values and their channel consent at that moment. The review screen shows the matched count and the eligible count per channel.
