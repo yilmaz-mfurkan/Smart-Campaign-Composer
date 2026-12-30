@@ -356,6 +356,18 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 **Trade-off:** A restart loses text that is being generated. Interrupted work is marked and restarted by the user, because restarting it automatically could repeat a crash and spend tokens each time.
 
+### 25. The version counts what people do, and the read time orders states
+
+**Decision:** `version` rises only with changes a person requests. A second value, `read_at`, tells which of two states with the same version is newer.
+
+**What changed:** Finished text was going to raise `version` as well, and the client would have sent unaffected edits again. We then decided that conflicts are never resolved automatically, because fields affect each other: a new offer makes a text stale that nobody touched. With the first rule, a marketer who edits the SMS while the email finishes would get a conflict for no reason.
+
+**Switching a channel off cancels its generation.** The marketer has said that the text is not needed, and a disabled channel makes no LLM calls. The cost matters little either way. An accidental click loses the unfinished text.
+
+**Unfinished text is discarded after an interruption.** Keeping it would mean storing text that was never validated, or behaving differently after a restart.
+
+**Trade-offs:** Two people who edit different fields still get a conflict. If the clock of the database jumps back, the client may ignore a state until the clock catches up. An approval stays safe in both cases.
+
 ### 19. OpenAPI contract, checked by tests
 
 **Decision:** The API is described in OpenAPI, and tests check real responses against it.
