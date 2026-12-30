@@ -135,7 +135,7 @@ func TestConflictInTheLastRound(t *testing.T) {
 		return c
 	}
 	c := start()
-	if _, err := c.try(submit("round-3", `{"question":"changed","text":"60 gün"}`)); err == nil || err.Error() != "invalid answers: last_round in changed" {
+	if _, err := c.try(submit("round-3", `{"question":"changed","text":"60 gün"}`)); err == nil || err.Error() != "invalid input: last_round in changed" {
 		t.Errorf("own text: got error %v", err)
 	}
 	c.wantRule(c.answer(submit("round-3", keepEarlier)), segment.Segment, conditions(cart30, inIstanbul, spent2000))
@@ -351,7 +351,7 @@ func TestCombinationWithoutConditions(t *testing.T) {
 	if combinations, err := c.Current.Combinations(); err != nil || len(combinations) != 3 {
 		t.Errorf("got %+v, error %v", combinations, err)
 	}
-	if r, err := c.try(submit("round-3", keepEarlier+","+q1a)); err == nil || err.Error() != "invalid answers: empty_rule in conditions" {
+	if r, err := c.try(submit("round-3", keepEarlier+","+q1a)); err == nil || err.Error() != "invalid input: empty_rule in conditions" {
 		t.Errorf("got %+v, error %v", r, err)
 	}
 	c.wantRule(c.answer(submit("round-3", useNew+","+q1a)), segment.Segment, istanbul)

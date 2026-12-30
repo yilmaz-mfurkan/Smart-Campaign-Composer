@@ -54,14 +54,17 @@ func CountAudience(ctx context.Context, db queryer, rule segment.Rule, reference
 	return a, nil
 }
 
-// CreateSnapshot stores the audience of a rule and makes it the current one of
+// storeSnapshot stores the audience of a rule and makes it the current one of
 // the campaign.
 //
 // Counting and storing is one statement on purpose. By default, every statement
 // of a transaction sees what others have committed by then. With two statements,
 // a customer who signs up in between would be stored without being counted, and
 // the marketer would approve a number that is wrong.
-func CreateSnapshot(ctx context.Context, tx pgx.Tx, campaignID string, rule segment.Rule, ruleVersion int, reference time.Time) (Snapshot, error) {
+//
+// Only locked.snapshot may call it, because an older calculation could otherwise
+// replace a newer one.
+func storeSnapshot(ctx context.Context, tx pgx.Tx, campaignID string, rule segment.Rule, ruleVersion int, reference time.Time) (Snapshot, error) {
 	where, args, err := rule.Where(reference)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("create snapshot: %w", err)

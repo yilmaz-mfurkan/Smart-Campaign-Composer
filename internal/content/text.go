@@ -32,9 +32,9 @@ type Customer struct {
 // Problem is something that is wrong with a text. Meta can contain parts of the
 // text, so it must not be logged.
 type Problem struct {
-	Code  string
-	Field string
-	Meta  map[string]any
+	Code  string         `json:"code"`
+	Field string         `json:"field"`
+	Meta  map[string]any `json:"meta,omitzero"`
 }
 
 // Length counts characters as the marketer sees them. len would count bytes, and

@@ -152,16 +152,16 @@ type Evidence struct {
 // ErrStaleAnswers means that the answers are not for the current questions.
 var ErrStaleAnswers = errors.New("the answers are for other questions")
 
-// InvalidAnswers lists everything that is wrong with a submission.
-type InvalidAnswers []content.Problem
+// InvalidInput lists everything that is wrong with what a marketer sent.
+type InvalidInput []content.Problem
 
 // Error contains no values, because it may be logged.
-func (e InvalidAnswers) Error() string {
+func (e InvalidInput) Error() string {
 	var problems []string
 	for _, p := range e {
 		problems = append(problems, p.Code+" in "+p.Field)
 	}
-	return "invalid answers: " + strings.Join(problems, ", ")
+	return "invalid input: " + strings.Join(problems, ", ")
 }
 
 // maxRounds is how often a brief is analyzed. In the last round, the marketer can
@@ -174,7 +174,7 @@ const (
 // ParseSubmission reads the answers of the marketer.
 func ParseSubmission(data []byte) (s Submission, err error) {
 	if err := json.Unmarshal(data, &s, json.RejectUnknownMembers(true)); err != nil {
-		return Submission{}, InvalidAnswers{{Code: "invalid_json", Field: "answers"}}
+		return Submission{}, InvalidInput{{Code: "invalid_json", Field: "answers"}}
 	}
 	return s, nil
 }
@@ -372,7 +372,7 @@ func (q Question) option(id string) Option {
 
 // check returns the answers by question. Every question needs exactly one, except
 // those about the audience if the marketer wrote the rule.
-func (c Clarification) check(s Submission) (answers map[string]Answer, invalid InvalidAnswers) {
+func (c Clarification) check(s Submission) (answers map[string]Answer, invalid InvalidInput) {
 	report := func(code, field string, meta map[string]any) {
 		invalid = append(invalid, content.Problem{Code: code, Field: field, Meta: meta})
 	}

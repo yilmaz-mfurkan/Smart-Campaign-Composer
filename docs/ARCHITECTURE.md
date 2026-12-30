@@ -91,6 +91,7 @@ stateDiagram-v2
     completed --> [*]
 ```
 
+- **`campaign.Service` makes these changes**, up to `review`. It is not connected to the API yet. Every change locks the campaign, then checks its status and the version that was on the screen, and only then writes.
 - `needs_input` is resolved by answering every question of a round (see [Questions and answers](#questions-and-answers)).
 - Entering `review` from analysis creates an audience snapshot and starts content generation for the selected channels. There is no separate approval step for the intent.
 - After approval the campaign is locked. Edits return `409 campaign_locked`.
@@ -129,6 +130,16 @@ A generation belongs to the API process and not to a browser. Closing the tab or
 ### Restart recovery
 
 On startup, before accepting requests, the API marks orphaned work: `generating` becomes `incomplete` (or `ready` if earlier text exists) and `analyzing` becomes `analysis_failed`. Work is not restarted automatically. While the API is running, a periodic check applies the same transitions to any run that exceeds its time limit.
+
+Built for the analysis (`Service.Start`), and planned for content:
+
+| Limit | Value |
+|---|---|
+| All calls of one analysis | 2 minutes |
+| Storing the result, starting after the calls | 5 seconds |
+| The periodic check ends an analysis that started this long ago | 3 minutes, checked every 30 seconds |
+
+A normal shutdown ends running analyses and stores that. A campaign that is locked is skipped until the next check, so it cannot block the others.
 
 ## 4. LLM pipeline
 
@@ -212,7 +223,7 @@ Input is the brief (at most 2,000 characters) and any earlier answers. For "Anno
 
 ### Questions and answers
 
-`campaign.Dialog` holds what was asked and answered. It has no database access and will be stored in the `dialog` column.
+`campaign.Dialog` holds what was asked and answered. It has no database access. `campaign.Service` stores it in the `dialog` column.
 
 **The backend adds its own questions** and gives every question and option its ID, so the LLM cannot create one that collides with them:
 
@@ -287,6 +298,10 @@ Every generation has a `generation_id`. A result is stored only if that ID is st
 
 Analysis is protected in the same way by `campaigns.current_analysis_id`. Without it, an analysis that timed out could finish after a retry and replace the newer result.
 
+- A result is stored only if the campaign is still `analyzing` and the ID is the current one. Both are checked after locking the campaign.
+- The corrective call is a new generation with a new ID.
+- A result that comes too late is discarded, but its tokens are recorded, because they were paid for.
+
 ### Valid output is not the same as correct output
 
 Validation answers three different questions, and code can answer only the first two:
@@ -339,6 +354,12 @@ These measures reduce the risk further, but are not guarantees:
 | Invalid output or `schema_enforcement_failed` | One extra call in total, with the reason. It uses a new `generation_id` |
 | Refusal | No automatic retry. The reason is shown |
 | Stream interrupted | Content becomes `incomplete` |
+
+For the analysis, these rules apply in addition:
+
+- **An offer that is not proven** also leads to the corrective call. If that call fails for any reason, the first analysis is used and the marketer is asked about the offer.
+- **The reason of a failure** is one of our own codes: `llm_error`, `invalid_output`, `timeout`, `interrupted` or `internal_error`. The text of the error is neither stored nor logged, because it could contain a part of the brief.
+- **No database connection is in use** during a call.
 
 The marketer can always continue by writing the rule or text manually. A Claude failure never falls back to the mock.
 
@@ -418,8 +439,8 @@ A snapshot stores the exact customers matching the rule, their personalization v
 
 The number of all customers, the counts and the members come from **one SQL statement**, so they describe the same state of the database even while customers change. If a matched customer is deleted at that moment, the snapshot fails as a whole and can be repeated.
 
-- Changing the rule creates a new snapshot. This is planned with the campaign API.
-- **An older calculation must not replace a newer one.** Planned: one transaction locks the campaign, reads the rule and its version from the locked row, and only then takes the reference time, in a separate statement. A later snapshot then always has the newer rule and the later time. Today `CreateSnapshot` relies on its caller for this.
+- Changing the rule creates a new snapshot.
+- **An older calculation cannot replace a newer one.** One transaction locks the campaign, checks status, version and analysis ID, reads the rule and its version from the locked row, and only then takes the reference time, in a separate statement. SQL `now()` would be the start of the transaction, which is before it waited for the lock. A later snapshot therefore always has the newer rule and the later time. Only a campaign that was locked (type `locked`) can create a snapshot.
 - A snapshot is valid for 15 minutes **before** approval, counted from its reference time. After exactly 15 minutes it must be refreshed, the difference is shown (for example `+12 / -8` matched customers), and the marketer approves again.
 - After approval the list is fixed. Consent and destination checks can only make it smaller.
 
@@ -852,7 +873,7 @@ erDiagram
         int rule_version
         jsonb intent
         text_array channels
-        jsonb dialog "questions, answers, assumptions"
+        jsonb dialog "questions, counts, answers"
         uuid current_analysis_id
         bigint current_snapshot_id
         jsonb approved_payload
@@ -1137,6 +1158,11 @@ Scenarios about approval, content and the LLM are added together with those part
 | Invalid JSON or invented offer | Rejected, and approval stays blocked |
 | Customers sign up while the combinations are counted | All numbers describe the same moment |
 | Two options that are valid alone but not together | The analysis is rejected before the marketer sees it |
+| An analysis ends after its time limit, also while a newer one is running or has ended | Discarded. Only its tokens are recorded |
+| Invalid output twice | `analysis_failed` after two calls. There is no third one |
+| The offer is not proven, and the corrective call fails | The marketer is asked about the offer |
+| Same answers sent twice at the same time | One analysis. The second request gets a version conflict |
+| API stopped or restarted during an analysis | `analysis_failed` with `interrupted`, and no call |
 | Answers to an earlier round, or to an analysis that was repeated | Rejected, and nothing changes |
 | Empty rule or rule without a scope from the editor | Rejected. It never becomes "every customer" |
 | A later analysis forgets a selected or certain condition, changes it or returns the rejected one, also in the last round | The selection stays, or the marketer decides. No additional LLM call |
@@ -1193,7 +1219,7 @@ The follow-ups include an answer about the audience, one about the offer, one th
 ```text
 cmd/                api, worker, setup, provider, eval
 internal/
-  campaign/         questions and answers, snapshots, stale content, blockers and warnings. Planned: states, versions, approval
+  campaign/         states, versions, analysis, questions and answers, snapshots, stale content, blockers and warnings. Planned: generating content, approval
   segment/          rule validation and SQL building
   content/          intent, variables, lengths, offer checks, previews
   llm/              shared interface, reading LLM output, mock, example briefs. Planned: Claude client
