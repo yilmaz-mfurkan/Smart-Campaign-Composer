@@ -19,3 +19,7 @@ node_modules/
 .DS_Store
 .idea/
 .vscode/
+
+#frontend design reviews
+/Frontend-Design-Review
+/Frontend-Design-Review.zip
