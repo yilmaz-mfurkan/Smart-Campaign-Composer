@@ -476,7 +476,7 @@ Text is normalized to Unicode NFC and counted in code points in both the backend
 
 One function replaces the variables for length checks, previews and messages. It goes through the text once, because a customer can be named `{{city}}`, and removes line breaks from values, because one in a subject could add an email header.
 
-**Previews** show the text for three invented customers, rendered with the same values as the real messages. They are plain text also for an email, so the UI never shows HTML. They are not a validation: the longest name in the audience can be longer.
+**Previews** show the text for three invented customers. If the current rule names cities, they live there, so the preview of a campaign for Ankara does not greet somebody in İstanbul. They are rendered with the same values as the real messages. They are plain text also for an email, so the UI never shows HTML. They are not a validation: the longest name in the audience can be longer.
 
 ### Intent
 

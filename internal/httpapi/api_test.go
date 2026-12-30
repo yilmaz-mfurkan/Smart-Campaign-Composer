@@ -710,6 +710,37 @@ func TestEvents(t *testing.T) {
 	}
 }
 
+// The weekend example is for Ankara and İzmir. A preview for İstanbul would show a text
+// that nobody gets.
+func TestPreviewsFollowTheAudience(t *testing.T) {
+	t.Parallel()
+	s := newTest(t)
+	s.exec(`UPDATE customers SET city = CASE WHEN id = 1 THEN 'Ankara' ELSE 'Bursa' END`)
+	s.exec(`INSERT INTO customer_events (customer_id, type, amount, occurred_at)
+		SELECT n, 'purchase', 100, now() - interval '1 day' FROM generate_series(1, 2) n`)
+	s.create(llm.Examples()[1].Brief)
+	c := s.waitFor("both texts", func(c object) bool {
+		return at(c, "channels", 0, "status") == "ready" && at(c, "channels", 1, "status") == "ready"
+	})
+	cities := func(c object, want ...string) {
+		t.Helper()
+		for i, city := range want {
+			s.want(c, city, "channels", 0, "previews", i, "customer", "city")
+			if body := at(c, "channels", 0, "previews", i, "message", "body").(string); !strings.Contains(body, city) {
+				t.Errorf("%q does not contain %s", body, city)
+			}
+		}
+	}
+	cities(c, "Ankara", "İzmir", "Ankara")
+
+	// The same text for another audience, and for one without a city.
+	c = s.must(200, "PATCH", s.path, object{"version": c["version"], "rule": object{"scope": "SEGMENT",
+		"conditions": []object{{"type": "city", "in": []string{"Bursa"}}}}})
+	cities(c, "Bursa", "Bursa", "Bursa")
+	c = s.must(200, "PATCH", s.path, object{"version": c["version"], "rule": object{"scope": "ALL_CUSTOMERS", "conditions": []object{}}})
+	cities(c, "İstanbul", "Van", "Afyonkarahisar")
+}
+
 func TestEventsKeepTheConnectionOpen(t *testing.T) {
 	t.Parallel()
 	s := newTest(t)

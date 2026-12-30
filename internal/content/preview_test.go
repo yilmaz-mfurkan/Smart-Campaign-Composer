@@ -1,6 +1,7 @@
 package content
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -8,7 +9,7 @@ import (
 func TestPreviews(t *testing.T) {
 	m := Message{Subject: "{{city}}", Body: "Merhaba {{first_name}} {{last_name}}, <b>{typo}"}
 	for _, channel := range []string{SMS, Email} {
-		previews := Previews(channel, m)
+		previews := Previews(channel, m, nil)
 		if len(previews) < 2 {
 			t.Fatalf("%s: got %d previews, want several", channel, len(previews))
 		}
@@ -28,6 +29,28 @@ func TestPreviews(t *testing.T) {
 			if !strings.Contains(p.Message.Body, "{typo}") {
 				t.Errorf("%s: the mistake is hidden in %q", channel, p.Message.Body)
 			}
+		}
+	}
+}
+
+// Nobody in the preview may live where the campaign sends nothing.
+func TestPreviewsShowTheAudience(t *testing.T) {
+	m := Message{Body: "{{first_name}} {{city}}"}
+	for _, test := range []struct{ cities, want []string }{
+		{nil, []string{"Ayşe İstanbul", "Can Van", "Muhammed Selahaddin Afyonkarahisar"}},
+		{[]string{"Ankara"}, []string{"Ayşe Ankara", "Can Ankara", "Muhammed Selahaddin Ankara"}},
+		{[]string{"Ankara", "İzmir"}, []string{"Ayşe Ankara", "Can İzmir", "Muhammed Selahaddin Ankara"}},
+		{[]string{"Ankara", "Bursa", "İzmir", "Van"}, []string{"Ayşe Ankara", "Can Bursa", "Muhammed Selahaddin İzmir"}},
+	} {
+		var got []string
+		for _, p := range Previews(SMS, m, test.cities) {
+			got = append(got, p.Message.Body)
+			if !strings.HasSuffix(p.Message.Body, p.Customer.City) {
+				t.Errorf("%q shows another city than %+v", p.Message.Body, p.Customer)
+			}
+		}
+		if !slices.Equal(got, test.want) {
+			t.Errorf("%q: got %q, want %q", test.cities, got, test.want)
 		}
 	}
 }

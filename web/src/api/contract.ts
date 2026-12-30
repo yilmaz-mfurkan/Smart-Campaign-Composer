@@ -498,7 +498,10 @@ export interface components {
             error: components["schemas"]["Problem"] | null;
             /** @description Set while the text was written for another rule or intent */
             stale: components["schemas"]["Stale"] | null;
-            /** @description The text for three invented customers. Empty without a text. */
+            /**
+             * @description The text for three invented customers. They live in the cities of the current rule if it
+             *     names any. Empty without a text.
+             */
             previews: components["schemas"]["Preview"][];
             /** @description The text that is being written. Always `null` until 5d. */
             draft: components["schemas"]["Draft"] | null;

@@ -695,7 +695,9 @@ components:
             - type: 'null'
         previews:
           type: array
-          description: The text for three invented customers. Empty without a text.
+          description: |
+            The text for three invented customers. They live in the cities of the current rule if it
+            names any. Empty without a text.
           items: { $ref: '#/components/schemas/Preview' }
         draft:
           x-may-change: 5d

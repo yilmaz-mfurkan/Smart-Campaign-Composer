@@ -224,7 +224,7 @@ func toChannel(t campaign.Text, current campaign.Basis) (c channelJSON, err erro
 	if c.Message, err = t.Message.JSON(t.Channel); err != nil {
 		return c, fmt.Errorf("write text: %w", err)
 	}
-	for _, p := range content.Previews(t.Channel, *t.Message) {
+	for _, p := range content.Previews(t.Channel, *t.Message, current.Rule.Cities()) {
 		message, err := p.Message.JSON(t.Channel)
 		if err != nil {
 			return c, fmt.Errorf("write preview: %w", err)

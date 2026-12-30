@@ -316,6 +316,16 @@ func ParseParts(parts ...[]byte) (Rule, error) {
 	return ParseSegment(joined)
 }
 
+// Cities returns the cities a customer can live in, or nil if the rule names none.
+func (r Rule) Cities() []string {
+	for _, c := range r.conditions {
+		if c.kind == city {
+			return slices.Clone(c.cities)
+		}
+	}
+	return nil
+}
+
 // Scope is Segment or AllCustomers, and empty for a rule that was never validated.
 func (r Rule) Scope() string { return r.scope }
 

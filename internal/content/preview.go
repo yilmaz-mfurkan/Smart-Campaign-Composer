@@ -17,8 +17,14 @@ var sampleCustomers = []Customer{
 // messages that are sent. It is plain text also for an email, so the UI never has to
 // show HTML. It says nothing about whether the text is valid: the longest name in the
 // audience can be longer than these.
-func Previews(channel string, m Message) (previews []Preview) {
-	for _, c := range sampleCustomers {
+//
+// The customers live in the cities of the audience if there are any. Otherwise the
+// marketer would see a text that nobody gets.
+func Previews(channel string, m Message, cities []string) (previews []Preview) {
+	for i, c := range sampleCustomers {
+		if len(cities) > 0 {
+			c.City = cities[i%len(cities)]
+		}
 		p := Preview{Customer: c, Message: Message{Body: Personalize(m.Body, c)}}
 		if channel == Email {
 			p.Message.Subject = Personalize(m.Subject, c)

@@ -3,6 +3,7 @@ package segment
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -367,5 +368,31 @@ func TestSameConditions(t *testing.T) {
 		if SameConditions([]byte(invalid), []byte(invalid)) {
 			t.Errorf("%q equals itself", invalid)
 		}
+	}
+}
+
+func TestCities(t *testing.T) {
+	for conditions, want := range map[string][]string{
+		`[{"type":"purchased","within_days":60},{"type":"city","in":["izmir","Ankara"]}]`: {"Ankara", "İzmir"},
+		`[{"type":"purchased","within_days":60}]`:                                         nil,
+	} {
+		r, err := ParseSegment([]byte(conditions))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := r.Cities()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", conditions, got, want)
+		}
+		// Nobody can change a validated rule through the result.
+		if len(got) > 0 {
+			got[0] = "changed"
+			if !slices.Equal(r.Cities(), want) {
+				t.Errorf("the rule was changed to %q", r.Cities())
+			}
+		}
+	}
+	if got := (Rule{}).Cities(); got != nil {
+		t.Errorf("a rule that was never validated has the cities %q", got)
 	}
 }
