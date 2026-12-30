@@ -536,7 +536,7 @@ There are two contexts. The first ends on `SIGTERM` and means "do not start anyt
 
 1. On `SIGTERM` the pacers stop. No message is claimed after that, also not while recipients without consent are being skipped, and an unused permit is given back. A claim that is already running is finished and its message is sent, at most 40 ms after its permit was requested. Running requests continue and store their results.
 2. After 6 seconds the second context ends as well. Requests that still run become ambiguous.
-3. Storing a result always has its own limit of 2 seconds, whatever happened to the other contexts. A `202` that has arrived is therefore not lost because the worker stops. The message and the state of the channel are stored at the same time, so if one of them is blocked, the other is not lost. A `Retry-After` therefore counts even if its message is locked.
+3. Storing a result always has its own limit of 2 seconds, whatever happened to the other contexts. A `202` that has arrived is therefore not lost because the worker stops. The message and the state of the channel are stored at the same time, so if one of them is blocked, the other is not lost. A `Retry-After` therefore counts even if its message is locked. If something cannot be stored or given back in time, this is logged as an error.
 
 Together this is shorter than the 10 seconds after which Docker kills the process. If a result still cannot be stored, the lease expires and the message is retried with the same key.
 

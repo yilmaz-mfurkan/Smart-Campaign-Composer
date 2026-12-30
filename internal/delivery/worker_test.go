@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -242,12 +243,19 @@ func TestCancelledRequestIsAmbiguous(t *testing.T) {
 	w.wantAtProvider(id, 2, true)
 }
 
-func TestLogsContainNoCustomerData(t *testing.T) {
+// captureLogs is for tests that do not run in parallel. Read the logs only when
+// nothing is running any more.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
 	var logs bytes.Buffer
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer slog.SetDefault(before)
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return &logs
+}
 
+func TestLogsContainNoCustomerData(t *testing.T) {
+	logs := captureLogs(t)
 	w := newTestWorker(t)
 	id := w.add(1, "sms")
 	w.exec(`UPDATE messages SET body = 'secret text'`)
@@ -372,5 +380,61 @@ func TestShutdownWhileWaitingForAMessage(t *testing.T) {
 				t.Error("want the unused test permit")
 			}
 		})
+	}
+}
+
+// Nobody else can see why the channel stays blocked for up to 10 seconds. A normal
+// shutdown is not an error, however.
+func TestFailedCleanupDuringShutdownIsLogged(t *testing.T) {
+	for _, blocked := range []bool{true, false} {
+		t.Run(fmt.Sprintf("blocked %v", blocked), func(t *testing.T) {
+			logs := captureLogs(t)
+			w := newTestWorker(t)
+			w.add(1, "sms")
+			w.exec(`UPDATE customers SET sms_consent = false`)
+			w.limits.halfOpen()
+			w.limits.pass(time.Second)
+			unlockClaim := w.lock(`LOCK TABLE customers IN ACCESS EXCLUSIVE MODE`)
+
+			ctx, shutdown := context.WithCancel(context.Background())
+			defer shutdown()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				w.worker.waitForMessage(ctx, context.Background(), "sms")
+			}()
+			w.waitForLock() // the permit was granted, and the claim is waiting
+			if blocked {
+				w.lock(lockLimits)
+			}
+			shutdown()
+			unlockClaim()
+			<-done
+			got := logs.String()
+			if logged := strings.Contains(got, `"level":"ERROR"`) && strings.Contains(got, "give back permit"); logged != blocked {
+				t.Errorf("logged %v, want %v:\n%s", logged, blocked, got)
+			}
+		})
+	}
+}
+
+// The shutdown cancels the search for messages. That is expected.
+func TestCancelledSearchIsNotAnError(t *testing.T) {
+	logs := captureLogs(t)
+	w := newTestWorker(t)
+	unlock := w.lock(`LOCK TABLE messages IN ACCESS EXCLUSIVE MODE`)
+	defer unlock()
+	ctx, shutdown := context.WithCancel(context.Background())
+	defer shutdown()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.worker.waitForMessage(ctx, context.Background(), "sms")
+	}()
+	w.waitForLock()
+	shutdown()
+	<-done
+	if got := logs.String(); strings.Contains(got, `"level":"ERROR"`) {
+		t.Errorf("want no error:\n%s", got)
 	}
 }

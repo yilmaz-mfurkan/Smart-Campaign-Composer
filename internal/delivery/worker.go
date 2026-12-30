@@ -96,6 +96,9 @@ func (w *Worker) waitForMessage(ctx, work context.Context, channel string) (c cl
 		// Asking first keeps an idle worker from using up permits. It changes
 		// nothing, so it can simply be cancelled.
 		due, err := w.queue.hasDue(ctx, channel)
+		if ctx.Err() != nil {
+			break
+		}
 		if err == nil && !due {
 			sleep(ctx, idle)
 			idle = min(2*idle, maxIdle)
@@ -105,7 +108,9 @@ func (w *Worker) waitForMessage(ctx, work context.Context, channel string) (c cl
 		if err == nil {
 			c, p, found, retryIn, err = w.takeMessage(ctx, work, channel)
 		}
-		if err != nil && ctx.Err() == nil {
+		// Also during a shutdown: a permit that could not be given back blocks the
+		// channel for a while, and nobody else knows why.
+		if err != nil {
 			slog.Error("cannot get the next message", "channel", channel, "error", err)
 			retryIn = errorPause
 		}
@@ -127,7 +132,7 @@ func (w *Worker) takeMessage(ctx, work context.Context, channel string) (c claim
 		return claim{}, permit{}, false, 0, err
 	}
 	if !granted {
-		retryIn, err = w.limiter.waitingTime(ctx, channel)
+		retryIn, err = w.limiter.waitingTime(work, channel)
 		return claim{}, permit{}, false, retryIn, err
 	}
 	c, found, err = nextMessage(ctx, work, w.queue, w.limiter, p)
