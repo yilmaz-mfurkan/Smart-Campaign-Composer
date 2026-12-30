@@ -201,7 +201,7 @@ func (s *Service) enterReview(ctx context.Context, c *locked, r *Resolution) err
 		return err
 	}
 	for _, channel := range c.Channels {
-		if c.audience.eligible(channel) == 0 {
+		if c.audience.Eligible(channel) == 0 {
 			continue
 		}
 		if err := s.beginText(ctx, c, c.text(channel), false); err != nil {

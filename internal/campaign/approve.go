@@ -270,7 +270,7 @@ func (c *locked) createMessages(ctx context.Context, s Snapshot) error {
 			return fmt.Errorf("create messages: %w", err)
 		}
 		// The marketer approved this number.
-		if int(n) != s.eligible(channel) {
+		if int(n) != s.Eligible(channel) {
 			return errors.New("create messages: the number of recipients is not the approved one")
 		}
 	}

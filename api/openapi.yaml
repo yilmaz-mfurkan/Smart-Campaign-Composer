@@ -3,9 +3,9 @@ info:
   title: Smart Campaign Composer API
   version: 0.1.0
   description: |
-    Draft. The parts with `x-may-change` can still change when that checkpoint is
-    built: `5c` is the generation of content, `5d` is the live text. Everything else
-    changes only together with this file.
+    Everything is built except the live text. Its parts are marked with
+    `x-may-change: 5d` and can still change. Everything else changes only together with
+    this file.
 
     No code compares the responses with this file automatically.
 
@@ -151,7 +151,6 @@ paths:
       - $ref: '#/components/parameters/Channel'
     post:
       operationId: generateContent
-      x-may-change: 5c
       summary: Write or shorten the text of one channel
       description: |
         Only in `review` and for a selected channel (`409 channel_not_selected`). An earlier
@@ -185,7 +184,6 @@ paths:
       - $ref: '#/components/parameters/Channel'
     post:
       operationId: keepContent
-      x-may-change: 5c
       summary: Keep a stale text for the current rule and intent
       requestBody: { $ref: '#/components/requestBodies/Version' }
       responses:
@@ -305,7 +303,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Campaign' }
     BadRequest:
-      description: '`invalid_json`: not JSON, an unknown field, a wrong type or too large'
+      description: '`invalid_json`: no `application/json`, not JSON, an unknown field, a wrong type or over 1 MB'
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -634,7 +632,7 @@ components:
           format: date-time
           description: From this moment on, the campaign cannot be approved before a new count
         change:
-          description: The difference to the count before, if that one was for the same rule
+          description: The difference to the count before, if that one was for the same rule. Only in `review`
           oneOf:
             - type: object
               required: [added, removed]
@@ -663,7 +661,6 @@ components:
 
     ChannelState:
       type: object
-      x-may-change: 5c
       required: [channel, selected, status, recipients, message, error, stale, previews, draft]
       properties:
         channel: { $ref: '#/components/schemas/Channel' }
@@ -708,7 +705,6 @@ components:
 
     Stale:
       type: object
-      x-may-change: 5c
       required: [changed, rule, intent]
       properties:
         changed:

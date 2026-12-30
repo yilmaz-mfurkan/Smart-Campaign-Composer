@@ -41,6 +41,15 @@ func (t *Text) exists() bool {
 	return t.Message != nil && hasText(ChannelContent{Channel: t.Channel, Message: *t.Message})
 }
 
+// Changes returns what is different from the rule and the intent the text was
+// written for. Without a text, nothing is.
+func (t *Text) Changes(current Basis) []string {
+	if !t.exists() {
+		return nil
+	}
+	return t.Basis.changes(current)
+}
+
 // end goes back to what was there before the generation.
 func (t *Text) end(without string, f *Failure) {
 	t.Status, t.GenerationID, t.Failure = without, "", f

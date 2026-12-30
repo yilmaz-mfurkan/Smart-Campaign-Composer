@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phases 1 (foundation), 2 (mock provider), 3 (delivery) and 4 (audience rules, snapshots, content rules, blockers and warnings) are complete. Of phase 5 (LLM), 5a (reading LLM output, questions and answers, mock LLM) and 5b (analysis with the database, edits, snapshots under a lock, recovery) are complete. Next is one checkpoint with content generation, the HTTP endpoints, approval and SSE for delivery, all with the mock. After it come Claude, tested with a fake server, and then live text. `api/openapi.yaml` is a draft of the contract. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
+**Current state: phases 1 to 4 are complete, and so are 5a (reading LLM output, questions and answers, mock LLM), 5b (analysis with the database) and the checkpoint with content generation, approval, the HTTP endpoints and SSE for delivery. A campaign goes from the brief to the last message through the API, with the mock. Next is Claude, tested with a fake server, and then live text. The frontend is built in its own worktree against `api/openapi.yaml`.** Update this line as the project grows.
 
 ## Read first
 
@@ -80,6 +80,9 @@ Breaking one of these is a bug even if all tests pass.
 - A cancelled context also cancels the cleanup. Store results and give permits back with `cleanUp`, which has its own time limit. Steps that share one time limit must run at the same time, or a blocked one uses up the time of the others.
 - A worker that is frozen in a transaction keeps its row locks until Postgres ends the idle transaction after 5 seconds. A query that works through many rows must use `SKIP LOCKED`.
 - `WriteTimeout` and nginx buffering break SSE.
+- Whatever changes a campaign must call `notify` after the commit, or nobody who watches it sees the change. `Service.change` does this.
+- The answer to a request and an event both come from `Service.View`. Do not read a part of a campaign in another way: `read_at` would not fit.
+- A test that counts the queries waiting for a lock must first wait for the texts, because storing one takes the same lock.
 - `docker compose up --build` can silently keep old containers, and then a new migration does not run. Run `docker compose down` first.
 - Pass the API key to the Anthropic SDK explicitly. Otherwise it looks for other credentials.
 - Check the current SDK documentation before writing Claude API code. Do not rely on memory.

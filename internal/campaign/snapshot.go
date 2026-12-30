@@ -135,5 +135,8 @@ func CompareSnapshots(ctx context.Context, db queryer, oldID, newID int64) (adde
 // Expired says whether the snapshot is too old to be approved. Its age counts from
 // the reference time, because that is the moment the audience describes.
 func (s Snapshot) Expired(now time.Time) bool {
-	return now.Sub(s.ReferenceTime) >= snapshotValidity
+	return !now.Before(s.Expires())
 }
+
+// Expires is the first moment at which the snapshot is too old.
+func (s Snapshot) Expires() time.Time { return s.ReferenceTime.Add(snapshotValidity) }
