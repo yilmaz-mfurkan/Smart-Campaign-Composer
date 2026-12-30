@@ -1,6 +1,6 @@
 # Decisions
 
-> **Status: decisions for a planned architecture.** They were made before implementation. If building or measuring proves one wrong, the entry is updated and the earlier choice stays visible under "What changed".
+> **Status: partly implemented.** Most decisions were made before implementation, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists what is built so far. If building or measuring proves one wrong, the entry is updated and the earlier choice stays visible under "What changed".
 
 This document explains **why** the system is designed this way. How it works is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -49,7 +49,7 @@ This document explains **why** the system is designed this way. How it works is 
 
 **Why:** Campaigns do not need bursts. Asking only when ready means there is nothing to undo when a channel pauses, and a message is claimed only just before it is sent, so its lease can be short. The pacer reduces contention from the number of senders to the number of processes.
 
-**Trade-off:** Real throughput will be somewhat below 95 per second, because each permit is picked up slightly late. The limit is a ceiling, not a target. The limiter is one small type with three methods, so it can be replaced alone. Contention and throughput will be measured with `make loadtest` and recorded here.
+**Trade-off:** Real throughput will be somewhat below 95 per second, because each permit is picked up slightly late. The limit is a ceiling, not a target. The limiter is one small type, so it can be replaced alone. Contention and throughput will be measured with `make loadtest` and recorded here.
 
 ### 3. Permits expire after 40 ms
 
@@ -63,7 +63,7 @@ The time is measured from before the permit query, because the worker cannot kno
 
 **Alternative considered:** Counting in-flight requests together with those completed in the last second gives a stronger guarantee. It requires tracking every request and slows down as provider latency grows, to about 83 per second at 200 ms.
 
-**Trade-off:** If Postgres stays slower than 40 ms, sending stops. That fails in the safe direction and is visible as an expired-permit metric. A freeze after the last check is still possible, and the provider's 429 covers it.
+**Trade-off:** If Postgres stays slower than 40 ms, sending stops. That fails in the safe direction. A permit that expires after the claim is visible as a `not_sent` attempt. One that expires before it leaves no trace yet, and a metric for it is planned. A freeze after the last check is still possible, and the provider's 429 covers it.
 
 ### 4. A timeout is not a failure
 

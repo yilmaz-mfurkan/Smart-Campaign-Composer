@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** Built so far: the database schema and seed data ([10](#10-database-schema)), the mock provider ([9](#9-mock-provider)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** Built so far: the delivery of approved messages ([8](#8-delivery)), the mock provider ([9](#9-mock-provider)), the database schema and seed data ([10](#10-database-schema)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -813,7 +813,7 @@ SSE requires the server write timeout to be disabled for that route and nginx bu
 | `/readyz` | Postgres is reachable |
 | `/metrics` | Prometheus metrics, exposed by both `api` and `worker` |
 
-Metrics include messages by final status, attempts by outcome, expired permits, cooldowns, stale results discarded, and LLM latency, tokens and errors. Logs are structured JSON with campaign, message and claim identifiers. `message_attempts` is the audit trail for a single message.
+`/metrics` is planned. Metrics will include messages by final status, attempts by outcome, expired permits, cooldowns, stale results discarded, and LLM latency, tokens and errors. Logs are structured JSON with campaign, message and claim identifiers. `message_attempts` is the audit trail for a single message.
 
 ## 13. Configuration and deployment
 
@@ -873,6 +873,8 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 
 ### Critical scenarios
 
+Scenarios about approval, content and the LLM are added together with those parts.
+
 | Scenario | Expected result |
 |---|---|
 | Same approval sent twice at the same time | One set of messages |
@@ -907,11 +909,11 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | API key only in the host shell | Mock LLM is used |
 | Application user connects to the provider database | Refused |
 
-`make loadtest` runs separately with 200,000 messages and records throughput, limiter contention and the claim query plan.
+`make loadtest` is planned. It will run separately with 200,000 messages and record throughput, limiter contention and the claim query plan.
 
 ### LLM evaluation
 
-`make eval` runs against real Claude and is not part of `make test`. The same cases run against the mock in `make test`, which only proves that the pipeline works, not that a model understands briefs.
+`make eval` is planned. It runs against real Claude and is not part of `make test`. The same cases run against the mock in `make test`, which only proves that the pipeline works, not that a model understands briefs.
 
 | | Clear | Ambiguous | Unsupported | Injection | Total |
 |---|---|---|---|---|---|
