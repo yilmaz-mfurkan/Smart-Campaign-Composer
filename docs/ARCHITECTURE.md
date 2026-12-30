@@ -536,7 +536,7 @@ There are two contexts. The first ends on `SIGTERM` and means "do not start anyt
 
 1. On `SIGTERM` the pacers stop. No message is claimed after that, also not while recipients without consent are being skipped, and an unused permit is given back. A claim that is already running is finished and its message is sent, at most 40 ms after its permit was requested. Running requests continue and store their results.
 2. After 6 seconds the second context ends as well. Requests that still run become ambiguous.
-3. Storing a result always has its own limit of 2 seconds, whatever happened to the other contexts. A `202` that has arrived is therefore not lost because the worker stops. The message and the state of the channel are stored at the same time, so if one of them is blocked, the other is not lost. A `Retry-After` therefore counts even if its message is locked. If something cannot be stored or given back in time, this is logged as an error.
+3. Storing a result always has its own limit of 2 seconds, whatever happened to the other contexts. A `202` that has arrived is therefore not lost because the worker stops. The message and the state of the channel are stored at the same time, so if one of them is blocked, the other is not lost. A `Retry-After` therefore counts even if its message is locked. If something cannot be stored or given back in time, this is logged as an error, and the [known limitations](#16-known-limitations) describe what follows.
 
 Together this is shorter than the 10 seconds after which Docker kills the process. If a result still cannot be stored, the lease expires and the message is retried with the same key.
 
@@ -969,6 +969,9 @@ Dependency rules: `delivery` never imports `llm`, and `provider` imports no othe
 - **The rate limit is not an absolute guarantee at the provider.** A worker can freeze after its last check, opening a new connection takes time after the check, and the network can bunch requests together. The provider's 429 response is the backstop.
 - **A long provider outage still costs messages.** Messages already tried end at their 30-minute deadline. The circuit breaker keeps that to a few, because it sends only test requests during the outage.
 - **After the provider recovers, sending can take up to about 30 seconds to resume.**
+- **A database row that stays locked for more than 2 seconds loses a result.** The transactions of the application are much shorter, so this needs something else, such as a manual query or a frozen database. A message is still never accepted twice, because its key does not change.
+  - *The message is locked:* its result is not stored. The lease expires, the attempt counts as ambiguous and uses one of the 10 failures, and the message is retried. This happens even if the answer was a `429`. If no later attempt gets a clear answer, the message ends as `unknown`, although it may have been accepted.
+  - *The channel is locked:* the limiter does not learn the result. The pause of a `429` is lost until the next `429`, and a failure does not count for the circuit breaker. After a test request, or if its permit could not be given back, the channel stays blocked for up to 10 seconds.
 - **Consent has a gap of milliseconds** between the check and the request.
 - **A customer who purchases after the snapshot may still get the message.** Only consent and destination are checked again.
 - **Any purchase after a cart addition counts as completing the cart.** Products are not matched.
