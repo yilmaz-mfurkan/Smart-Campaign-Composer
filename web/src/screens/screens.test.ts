@@ -132,3 +132,10 @@ test('counting again shows the difference, and nothing without one', async () =>
   expect(await render(state('review-counted'))).toContain('12 added, 8 removed')
   expect(await render(state('review'))).not.toMatch(/added,|No change/)
 })
+
+test('an outdated text can be kept, and only that one', async () => {
+  const html = await render(state('review-many'))
+  expect(html.match(/Keep text/g)).toHaveLength(1)
+  expect(html).toContain('The tone changed after this email was written.')
+  expect(await render(state('review'))).not.toContain('Keep text')
+})

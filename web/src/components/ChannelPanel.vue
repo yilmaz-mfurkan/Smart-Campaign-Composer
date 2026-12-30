@@ -5,7 +5,7 @@ import { joinMissing } from '../logic/approval'
 import { LIMITS } from '../logic/text'
 import { count, number } from '../wording/format'
 import { CHANNEL, channelWord } from '../wording/names'
-import { blockerText, FIX, generationErrorText, warningText, type ErrorText, type Fix, type ProblemText } from '../wording/problems'
+import { blockerText, FIX, generationErrorText, staleText, warningText, type ErrorText, type Fix, type ProblemText } from '../wording/problems'
 import AppIcon from './AppIcon.vue'
 import NoticeBox, { type NoticeKind } from './NoticeBox.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
@@ -60,7 +60,11 @@ const notices = computed<Notice[]>(() => {
         : { key: 'incomplete', kind: 'problem', title: 'Writing was interrupted', detail: 'The unfinished text was not saved.', fixes: [FIX.write, FIX.writeMyself] },
     )
   }
-  for (const b of problems) list.push({ ...blockerText(b), key: `${b.code} ${b.field}`, kind: 'problem' })
+  for (const b of problems) {
+    const text = blockerText(b)
+    if (b.code === 'content_stale') text.detail = staleText(s.channel, s.stale?.changed)
+    list.push({ ...text, key: `${b.code} ${b.field}`, kind: 'problem' })
+  }
   const outdated = problems.some((b) => b.code === 'content_stale')
   if (hasText.value && s.error)
     list.push({

@@ -23,6 +23,7 @@ test.each<[Action, string, string, unknown]>([
   [{ type: 'save_message', version: 3, channel: 'sms', message: { body: 'x' } }, 'PATCH', '', { version: 3, channel: 'sms', message: { body: 'x' } }],
   [{ type: 'select_channels', version: 3, channels: [] }, 'PATCH', '', { version: 3, channels: [] }],
   [{ type: 'write', version: 3, channel: 'email', shorten: true }, 'POST', '/content/email', { version: 3, shorten: true }],
+  [{ type: 'keep', version: 3, channel: 'email' }, 'POST', '/content/email/keep', { version: 3 }],
   [{ type: 'count_again', version: 3 }, 'POST', '/snapshot', { version: 3 }],
   [{ type: 'approve', request: approvalRequest(campaign, []) }, 'POST', '/approve', approvalRequest(campaign, [])],
 ])('%o', async (action, method, path, body) => {

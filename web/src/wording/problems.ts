@@ -1,5 +1,5 @@
 import { ApiError, UNREACHABLE } from '../api/error'
-import type { Channel, Problem, Warning } from '../api/types'
+import type { ChannelState, Channel, Problem, Warning } from '../api/types'
 import type { IconName } from '../components/icons'
 import { channelOf } from '../logic/fields'
 import { count, join, number } from './format'
@@ -7,7 +7,7 @@ import { channelWord } from './names'
 
 /** What a button of a notice does. */
 export interface Fix {
-  do: 'write' | 'shorten' | 'edit' | 'count_again' | 'audience'
+  do: 'write' | 'shorten' | 'edit' | 'count_again' | 'audience' | 'keep'
   label: string
   icon: IconName
 }
@@ -23,6 +23,7 @@ export const FIX = {
   writeAgain: { do: 'write', label: 'Write again', icon: 'spark' },
   tryAgain: { do: 'write', label: 'Try again', icon: 'redo' },
   shorten: { do: 'shorten', label: 'Shorten with AI', icon: 'spark' },
+  keep: { do: 'keep', label: 'Keep text', icon: 'check' },
   edit: { do: 'edit', label: 'Edit', icon: 'edit' },
   writeMyself: { do: 'edit', label: 'Write myself', icon: 'edit' },
   editAudience: { do: 'audience', label: 'Edit audience', icon: 'people' },
@@ -88,7 +89,7 @@ export function blockerText(p: Problem): ProblemText {
     case 'subject_not_one_line':
       return { title: 'The subject has more than one line', detail: 'Remove the line break.', fixes: [FIX.edit] }
     case 'content_stale':
-      return { title: `This ${name} is outdated`, detail: 'The audience or the message details changed after it was written.', fixes: [FIX.writeAgain] }
+      return { title: `This ${name} is outdated`, detail: 'The audience or the message details changed after it was written.', fixes: [FIX.writeAgain, FIX.keep] }
     case 'generation_in_progress':
       return { title: `Writing ${name}…`, detail: 'You can leave this page. Writing continues.', fixes: [] }
     case 'no_channel_selected':
@@ -223,4 +224,11 @@ export function answerErrorText(p: Problem): string {
       return 'Your answer contains an invisible character. Type it again instead of pasting it.'
   }
   return 'This answer can’t be used. Choose another one.'
+}
+
+const CHANGED: Partial<Record<string, string>> = { audience: 'audience', offer: 'offer', tone: 'tone', language: 'language', message_goal: 'message goal' }
+/** The marketer needs this to decide whether a text still fits. */
+export function staleText(channel: Channel, changed: NonNullable<ChannelState['stale']>['changed'] | undefined): string {
+  const names = (changed ?? []).flatMap((c) => CHANGED[c] ?? [])
+  return `The ${names.length > 0 ? join(names) : 'audience or the message details'} changed after this ${channelWord[channel]} was written.`
 }

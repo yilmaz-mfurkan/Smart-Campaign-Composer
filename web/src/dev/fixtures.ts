@@ -212,6 +212,7 @@ export const states: Record<string, DevState> = {
   'review-many': {
     group: 'Review', name: 'Several problems in one channel',
     campaign: reviewCampaign({
+      channels: [channel('sms', { body: SMS }, 168), channel('email', EMAIL, 181, { stale: { changed: ['tone'], rule: reviewCampaign().rule!, intent: { ...intent, tone: 'formal' } } })],
       blockers: [
         { code: 'content_stale', field: 'email' }, { code: 'content_too_long', field: 'email.subject', meta: { limit: 80, longest: 81, over_by: 1, affected_recipients: 2 } },
         { code: 'unknown_variable', field: 'email.body', meta: { values: ['{firstname}'] } }, { code: 'brand_new_problem', field: 'sms.body' },

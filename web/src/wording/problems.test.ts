@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { analysisErrorText, blockerText, errorText, generationErrorText, warningText } from './problems'
+import { analysisErrorText, blockerText, errorText, generationErrorText, staleText, warningText } from './problems'
 import { ApiError } from '../api/error'
 
 test('a text that is too long says by how much and for how many', () => {
@@ -45,4 +45,12 @@ test('an offer warning names the offer, or says that there is none', () => {
 test.each(['llm_error', 'invalid_output', 'timeout', 'interrupted'])('the failure %s has a text of its own', (code) => {
   expect(analysisErrorText({ code }).title).not.toBe(analysisErrorText({ code: 'internal_error' }).title)
   expect(generationErrorText({ code }, 'sms')).not.toBe(generationErrorText({ code: 'internal_error' }, 'sms'))
+})
+
+test('an outdated text says what changed since it was written', () => {
+  expect(staleText('sms', ['tone'])).toBe('The tone changed after this SMS was written.')
+  expect(staleText('email', ['audience', 'offer', 'message_goal'])).toBe('The audience, offer and message goal changed after this email was written.')
+  // Nothing is invented for a change this version does not know.
+  expect(staleText('sms', ['sender'] as never)).toBe('The audience or the message details changed after this SMS was written.')
+  expect(staleText('sms', undefined)).toBe('The audience or the message details changed after this SMS was written.')
 })

@@ -86,6 +86,11 @@ async function fix(s: ChannelState, what: Fix['do']) {
     editing.value = { channel: s.channel, message: s.message, version: props.campaign.version, conflict: false }
   } else if (what === 'count_again' || what === 'audience') {
     await fixAudience(what)
+  } else if (what === 'keep') {
+    await change(s.channel, { type: 'keep', version: props.campaign.version, channel: s.channel })
+    // The button is gone. What is said about the text now takes the focus.
+    await nextTick()
+    document.querySelector<HTMLElement>(`#notices-${s.channel} .notice`)?.focus()
   } else if (s.message) {
     // Nobody says who wrote the text, so it is never replaced without asking.
     asking.value[s.channel] = what

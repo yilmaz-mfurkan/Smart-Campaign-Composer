@@ -61,6 +61,8 @@ function requestOf(action: Action): [Method, path: string, body: unknown] {
       return ['PATCH', '', { version, channels: action.channels }]
     case 'write':
       return ['POST', `/content/${action.channel}`, { version, shorten: action.shorten }]
+    case 'keep':
+      return ['POST', `/content/${action.channel}/keep`, { version }]
     case 'count_again':
       return ['POST', '/snapshot', { version }]
   }

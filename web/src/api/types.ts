@@ -61,6 +61,8 @@ export type Action =
       | { type: 'save_message'; channel: Channel; message: Message }
       | { type: 'select_channels'; channels: Channel[] }
       | { type: 'write'; channel: Channel; shorten: boolean }
+      /** Says that a text also fits the current audience and details. */
+      | { type: 'keep'; channel: Channel }
       | { type: 'count_again' }
     ))
 
