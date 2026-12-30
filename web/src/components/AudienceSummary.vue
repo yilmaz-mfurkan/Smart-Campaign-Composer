@@ -19,6 +19,9 @@ const unsupported = computed(() => props.campaign.unsupported)
 const toCheck = computed(() => unsupported.value.length > 0 || props.campaign.assumptions.length > 0)
 /** The API sends no source for an offer that a person set. */
 const setByYou = computed(() => intent.value?.offer.type === 'percent' && !evidence.value)
+/** Shows after "Count again" that the audience is not the one that was reviewed. */
+const changeText = ({ added, removed }: { added: number; removed: number }) =>
+  added === 0 && removed === 0 ? 'No change since the last count' : `${number(added)} added, ${number(removed)} removed`
 const source = ref(false)
 const width = (n: number) => `${snapshot.value?.matched ? Math.min(100, (100 * n) / snapshot.value.matched) : 0}%`
 </script>
@@ -29,6 +32,7 @@ const width = (n: number) => `${snapshot.value?.matched ? Math.min(100, (100 * n
       <div v-if="snapshot" class="size">
         <h2 id="audience" tabindex="-1"><AppIcon name="people" />{{ count(snapshot.matched, 'matching customer') }}</h2>
         <small>Counted at {{ time(snapshot.counted_at) }}</small>
+        <small v-if="snapshot.change">{{ changeText(snapshot.change) }}</small>
       </div>
       <p v-if="campaign.rule" class="rule">
         <SentenceText :parts="ruleText(campaign.rule)" />&#32;<button id="edit-audience" type="button" class="link" @click="emit('audience')">Edit audience</button>

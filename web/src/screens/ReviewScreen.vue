@@ -69,7 +69,13 @@ async function saveEdit(edit: Edit, action: (version: number) => Action) {
 /* --- channels --- */
 const person = ref(0)
 const customers = computed(() => props.campaign.channels.find((c) => c.previews.length > 0)?.previews.map((p) => p.customer) ?? [])
-const asking = ref<Partial<Record<Channel, { what: 'write' | 'shorten'; version: number }>>>({})
+const asking = ref<Partial<Record<Channel, 'write' | 'shorten'>>>({})
+// The answer is only valid for the text that was on the screen. The version cannot
+// decide that: answering the question of one channel raises it for the other one.
+watch(
+  () => props.campaign.channels.map((c) => ({ channel: c.channel, text: JSON.stringify(c.message) })),
+  (now, before) => now.forEach((c, i) => c.text !== before[i]?.text && delete asking.value[c.channel]),
+)
 const editing = ref<(Edit & { channel: Channel; message: Message | null }) | null>(null)
 
 const ofChannel = <T extends Problem>(list: T[], channel: Channel) => list.filter((p) => channelOf(p.field) === channel)
@@ -82,21 +88,17 @@ async function fix(s: ChannelState, what: Fix['do']) {
     await fixAudience(what)
   } else if (s.message) {
     // Nobody says who wrote the text, so it is never replaced without asking.
-    asking.value[s.channel] = { what, version: props.campaign.version }
+    asking.value[s.channel] = what
     await nextTick()
     document.getElementById(`keep-${s.channel}`)?.focus()
   } else {
-    await write(s.channel, false, props.campaign.version)
+    await write(s.channel, false)
   }
 }
-async function write(channel: Channel, shorten: boolean, version: number) {
+async function write(channel: Channel, shorten: boolean) {
+  if (running.value) return
   delete asking.value[channel]
-  await change(channel, { type: 'write', version, channel, shorten })
-}
-/** Only the text that was on the screen when the question was asked may be replaced. */
-async function replace(channel: Channel) {
-  const question = asking.value[channel]
-  if (question) await write(channel, question.what === 'shorten', question.version)
+  await change(channel, { type: 'write', version: props.campaign.version, channel, shorten })
 }
 const textOf = (channel: Channel) => props.campaign.channels.find((c) => c.channel === channel)?.message ?? null
 async function toggle(s: ChannelState) {
@@ -230,13 +232,13 @@ const viewingBrief = ref(false)
         :lengths="campaign.lengths"
         :person
         :language="campaign.intent?.language"
-        :asking="asking[s.channel]?.what ?? null"
+        :asking="asking[s.channel] ?? null"
         :error="failure?.place === s.channel ? failure.text : null"
         :busy="running !== null"
         @toggle="toggle(s)"
         @fix="fix(s, $event)"
         @keep="delete asking[s.channel]"
-        @replace="replace(s.channel)"
+        @replace="write(s.channel, asking[s.channel] === 'shorten')"
       />
     </div>
 

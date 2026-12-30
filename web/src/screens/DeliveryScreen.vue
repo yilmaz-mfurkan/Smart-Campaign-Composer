@@ -6,8 +6,9 @@ import BriefDialog from '../components/BriefDialog.vue'
 import DeliveryPanel from '../components/DeliveryPanel.vue'
 import PageHeader from '../components/PageHeader.vue'
 import SentenceText from '../components/SentenceText.vue'
+import { useLasting } from '../components/lasting'
 import SetupHistory from '../components/SetupHistory.vue'
-import { totals } from '../logic/delivery'
+import { remainingOf, totals } from '../logic/delivery'
 import { count, number, time } from '../wording/format'
 import { CHANNEL, languageName, toneName } from '../wording/names'
 import { ruleText } from '../wording/rule'
@@ -19,6 +20,8 @@ const finished = computed(() => props.campaign.status === 'completed')
 const sum = computed(() => totals(props.campaign.delivery))
 const everythingAccepted = computed(() => finished.value && sum.value.accepted === sum.value.messages)
 const selected = computed(() => props.campaign.channels.filter((c) => c.selected))
+const open = computed(() => props.campaign.delivery.filter((d) => remainingOf(d) > 0))
+const paused = useLasting(() => open.value.length > 1 && open.value.every((d) => d.paused_until !== null), 3000)
 const viewingBrief = ref(false)
 </script>
 
@@ -41,6 +44,7 @@ const viewingBrief = ref(false)
               finished ? 'Sending finished' : `Sending · ${number(sum.remaining)} remaining`
             }}
           </p>
+          <p v-if="paused && !finished" class="muted">SMS and email are both paused. Sending continues automatically.</p>
           <p class="total">
             {{ number(sum.accepted) }} <span>of {{ number(sum.messages) }}</span>
           </p>

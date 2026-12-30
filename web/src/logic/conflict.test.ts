@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest'
+import { ApiError } from '../api/error'
 import type { Action, Campaign } from '../api/types'
 import { reviewCampaign } from '../dev/fixtures'
-import { isSaved } from './conflict'
+import { isSaved, wasSaved } from './conflict'
 
 const c = reviewCampaign()
 const rule = c.rule!, intent = c.intent!
@@ -53,4 +54,13 @@ test('work that was started leaves no trace that proves it', () => {
   expect(has({ type: 'count_again', version: 1 })).toBe(false)
   expect(has({ type: 'write', version: 1, channel: 'sms', shorten: false })).toBe(false)
   expect(has({ type: 'analyze', version: 1 })).toBe(false)
+})
+
+test('only an outdated screen can mean that the change was saved', () => {
+  const action: Action = { type: 'save_message', version: 1, channel: 'sms', message: c.channels[0]!.message! }
+  const error = (code: string, campaign?: Campaign) => new ApiError(409, { code }, campaign)
+  expect(wasSaved(error('version_conflict', c), action)).toBe(true)
+  // The text on the screen is the stored one, but it is about to be replaced.
+  expect(wasSaved(error('generation_in_progress', c), action)).toBe(false)
+  expect(wasSaved(error('version_conflict'), action)).toBe(false)
 })

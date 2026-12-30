@@ -1,4 +1,9 @@
+import type { ApiError } from '../api/error'
 import type { Action, Campaign, Condition, Intent, Rule } from '../api/types'
+
+const OUTDATED = ['version_conflict', 'stale_answers', 'wrong_status', 'campaign_locked']
+/** An error that only says that the screen was out of date is none if the change is there. */
+export const wasSaved = (e: ApiError, action: Action) => !!e.campaign && OUTDATED.includes(e.problem.code) && isSaved(e.campaign, action)
 
 /**
  * Says whether a campaign already contains a change. After a lost answer, the same

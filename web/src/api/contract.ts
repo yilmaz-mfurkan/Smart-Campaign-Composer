@@ -458,7 +458,7 @@ export interface components {
              * @description From this moment on, the campaign cannot be approved before a new count
              */
             expires_at: string;
-            /** @description The difference to the count before, if that one was for the same rule */
+            /** @description The difference to the count before, if that one was for the same rule. Only in `review` */
             change: {
                 added: number;
                 removed: number;
@@ -752,7 +752,7 @@ export interface components {
                 "application/json": components["schemas"]["Campaign"];
             };
         };
-        /** @description `invalid_json`: not JSON, an unknown field, a wrong type or too large */
+        /** @description `invalid_json`: no `application/json`, not JSON, an unknown field, a wrong type or over 1 MB */
         BadRequest: {
             headers: {
                 [name: string]: unknown;

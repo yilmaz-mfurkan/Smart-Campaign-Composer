@@ -12,17 +12,17 @@ import RailButton from '../components/RailButton.vue'
 import SentenceText from '../components/SentenceText.vue'
 import {
   answersOf, audienceQuestions, countOf, firstOpen, initialSelection, isConfirmation, isOwnText,
-  openQuestions, ownTextAllowed, type Selection,
+  openQuestions, ownTextAllowed, typedTexts, type Selection, type Typed,
 } from '../logic/questions'
 import { length, LIMITS } from '../logic/text'
 import { count, join, number, time } from '../wording/format'
 import { CHANNEL, channelWord, languageName, toneName } from '../wording/names'
-import { errorText, type ErrorText } from '../wording/problems'
+import { answerErrorText, errorText, type ErrorText } from '../wording/problems'
 import { optionText, questionText } from '../wording/questions'
 import { assumptionText, conditionsText, ruleText } from '../wording/rule'
 
 const props = defineProps<{ campaign: Campaign; clarification: Clarification; act: Act }>()
-const emit = defineEmits<{ reuse: [] }>()
+const emit = defineEmits<{ reuse: []; /** Kept by the page, because this screen can be replaced at any time. */ typed: [Typed] }>()
 
 /** An audience of the marketer replaces the questions about the audience. */
 const ownRule = ref<Rule | null>(null)
@@ -30,28 +30,26 @@ const c = computed<Clarification>(() =>
   ownRule.value ? { ...props.clarification, questions: props.clarification.questions.filter((q) => q.kind !== 'audience') } : props.clarification,
 )
 const selection = ref<Selection>({})
-/** An own text that was never sent because the questions changed. */
-const unsent = ref<string[]>([])
-const sent = ref(false)
 /** Open with what the server found in the rule, if it was sent before. */
 const editor = ref<{ found: Problem[] } | null>(null)
 const busy = ref(false)
 const error = ref<ErrorText | null>(null)
+/** What the server says about an answer, by question. */
+const refused = ref<Record<string, Problem>>({})
 
 // Selections belong to one round. Its ID decides, because q1 can exist in every round.
 watch(
   () => props.clarification.id,
-  (_, before) => {
-    unsent.value =
-      before && !sent.value ? Object.values(selection.value).flatMap((s) => (isOwnText(s) && s.text.trim() ? [s.text] : [])) : []
+  () => {
     ownRule.value = null
     editor.value = null
     selection.value = initialSelection(props.clarification)
-    sent.value = false
     error.value = null
+    refused.value = {}
   },
   { immediate: true },
 )
+watch(selection, () => emit('typed', typedTexts(props.clarification, selection.value)), { deep: true })
 
 const single = computed(() => !ownRule.value && c.value.questions.length === 1)
 const confirms = computed(() => c.value.questions.some((q) => q.code === 'confirm_understanding'))
@@ -104,18 +102,29 @@ function explain() {
 async function send() {
   busy.value = true
   error.value = null
-  // Set before the answer, because the next round can arrive first.
-  sent.value = true
+  refused.value = {}
   try {
     await props.act({ type: 'answer', version: props.campaign.version, submission: { ...answersOf(c.value, selection.value), ...(ownRule.value && { rule: ownRule.value }) } })
   } catch (e) {
-    sent.value = false
-    error.value = errorText(e)
-    const found = e instanceof ApiError ? e.problems.filter((p) => /^(conditions|audience_scope|rule)/.test(p.field ?? '')) : []
+    const problems = e instanceof ApiError ? e.problems : []
+    const found = problems.filter((p) => /^(conditions|audience_scope|rule)/.test(p.field ?? ''))
     if (ownRule.value && found.length > 0) editor.value = { found }
+    for (const q of c.value.questions) {
+      const problem = problems.find((p) => p.field === q.id)
+      if (problem) refused.value[q.id] = problem
+    }
+    if (Object.keys(refused.value).length === 0) error.value = errorText(e)
+    else await focusProblem()
   } finally {
     busy.value = false
   }
+}
+
+async function focusProblem() {
+  await nextTick()
+  const first = document.querySelector<HTMLElement>('.refused')
+  first?.focus({ preventScroll: true })
+  first?.closest('fieldset')?.scrollIntoView({ block: 'center' })
 }
 
 const understood = computed(() => {
@@ -166,9 +175,6 @@ const viewingBrief = ref(false)
         <h1 tabindex="-1">{{ ownRule ? 'Your audience is set' : 'A few questions about your campaign' }}</h1>
         <p class="about">{{ !ownRule ? 'Your answers decide who receives it and what it offers.' : c.questions.length > 0 ? 'Answer the rest to continue.' : 'Nothing else is open.' }}</p>
       </template>
-      <NoticeBox v-for="text in unsent" :key="text" class="gap" kind="neutral" title="The questions changed before your answer was sent">
-        <p class="written">“{{ text }}”</p>
-      </NoticeBox>
 
       <div v-if="ownRule" id="own-rule" class="own-rule" tabindex="-1">
         <div>
@@ -208,6 +214,7 @@ const viewingBrief = ref(false)
           </div>
         </dl>
 
+        <p v-if="refused[q.id]" class="refused" role="alert" tabindex="-1"><AppIcon name="issue" />{{ answerErrorText(refused[q.id]!) }}</p>
         <div class="options">
           <AnswerCard
             v-for="o in q.options"
@@ -286,6 +293,18 @@ const viewingBrief = ref(false)
 </template>
 
 <style scoped>
+.refused {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--problem);
+  font-size: 14px;
+  font-weight: 600;
+}
+.refused svg {
+  width: 17px;
+}
 .crumb {
   display: flex;
   align-items: center;

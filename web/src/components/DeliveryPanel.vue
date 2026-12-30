@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ChannelDelivery } from '../api/types'
+import { pausedText } from '../wording/delivery'
 import { messagesOf, remainingOf, STATUS_ORDER } from '../logic/delivery'
 import { count, number } from '../wording/format'
 import { CHANNEL, MESSAGE_STATUS } from '../wording/names'
+import { useLasting } from './lasting'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ delivery: ChannelDelivery; finished: boolean }>()
 const name = computed(() => CHANNEL[props.delivery.channel])
 const total = computed(() => messagesOf(props.delivery))
 const done = computed(() => props.finished || remainingOf(props.delivery) === 0)
+/** A short pause is normal and would only flicker. */
+const paused = useLasting(() => props.delivery.paused_until !== null, 3000)
 const unknown = computed(() => props.delivery.counts.unknown)
 </script>
 
@@ -17,7 +21,7 @@ const unknown = computed(() => props.delivery.counts.unknown)
   <section class="pane" :aria-label="name">
     <header>
       <h2><AppIcon :name="delivery.channel" />{{ name }}</h2>
-      <b v-if="total > 0" :class="{ done }">{{ done ? 'Finished' : 'Sending' }}</b>
+      <b v-if="total > 0" :class="{ done, paused: paused && !done }">{{ done ? 'Finished' : paused ? 'Paused' : 'Sending' }}</b>
     </header>
     <p v-if="total === 0" class="muted">No recipients. No message was created for this channel.</p>
     <template v-else>
@@ -33,7 +37,8 @@ const unknown = computed(() => props.delivery.counts.unknown)
           <dd>{{ number(delivery.counts[status]) }}</dd>
         </div>
       </dl>
-      <p v-if="!done" class="hint"><AppIcon name="send" />{{ name }} is sending. Counts update automatically.</p>
+      <p v-if="!done && paused" class="hint pause"><AppIcon name="alert" />{{ pausedText(delivery) }}</p>
+      <p v-else-if="!done" class="hint"><AppIcon name="send" />{{ name }} is sending. Counts update automatically.</p>
       <p v-else-if="unknown > 0" class="hint unconfirmed">
         <AppIcon name="info" />{{ count(unknown, 'message') }} may have been accepted. We couldn’t confirm the result.
       </p>
@@ -62,6 +67,9 @@ h2 {
 header b {
   font-size: 14px;
   color: var(--primary);
+}
+header .paused {
+  color: var(--warning);
 }
 header .done {
   color: var(--muted);
@@ -107,7 +115,7 @@ header .done {
 dl {
   display: grid;
   /* Down the first column, then the second: results left, open ones right. */
-  grid: repeat(3, auto) / auto-flow 1fr;
+  grid: repeat(3, auto) / auto-flow auto;
   gap: 9px 26px;
   margin-top: 16px;
   font-size: 14px;
@@ -142,6 +150,10 @@ dd {
   background: #ecf6ef;
   color: #195546;
   font-size: 14px;
+}
+.pause {
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 .unconfirmed {
   background: var(--unknown-bg);
