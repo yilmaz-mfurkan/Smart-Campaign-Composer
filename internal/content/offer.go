@@ -30,26 +30,37 @@ var (
 	numberAfter       = regexp.MustCompile(`^\s?` + number)
 	numberBefore      = regexp.MustCompile(number + `\s?$`)
 
-	// %20-30, %20/30, 20 - 30%, %20 ile %30, %20'den %30'a, 20 to 30%. isRange looks at the
-	// second number, because "%30 - 3 gün geçerli" is not a range.
+	// %20-30, %20/30, 20 - 30%, %20 ile %30, %20'den %30'a, 20 to 30%. isRange decides,
+	// because "%30 - 3 gün geçerli" is not a range.
 	rangeContinues = regexp.MustCompile(`^` + rangeSign + `(%\s?|yüzde\s)?(\d+)(\s?%|\spercent)?`)
 	rangeStarted   = regexp.MustCompile(`(%\s?|yüzde\s)?(\d+)(\s?%|\spercent)?` + rangeSign + `$`)
 
+	// The other number is a time, a date or an amount: "%30 - 31 Aralık'a kadar",
+	// "%30 ile 100 TL kupon", "18.00 - %30".
+	otherUseAfter = regexp.MustCompile(`^` + rangeSign + `\d+(?:[.:]\d{2,3}|\s?(?:[₺€$£]|(?:` + months +
+		`|tl|lira|kuruş|euro|eur|usd|dolar|try|gün(?:lük|de|e)?|saat(?:lik|te)?|hafta(?:lık)?|ay|yıl|adet|ürün(?:e|de)?` +
+		`|days?|hours?|weeks?|months?|items?)(?:[^\p{L}]|$)))`)
+	otherUseBefore = regexp.MustCompile(`(?:\d[.:]\d{2,3}|(?:` + months + `)\s\d+)` + rangeSign + `$`)
+
 	// The words around a limit. This list cannot be complete.
-	limitBefore = regexp.MustCompile(`(?:^|[^\p{L}])(?:up to|as much as|at most|at least|from|starting at|between(?:\s\d+(?:\s?%|\spercent)?\sand)?|` +
-		`en fazla|en çok|en az|azami|asgari|yaklaşık|(?:maks|max|m[iı]n)(?:[iı]mum|\.)?)(?:\san?)?\s?$`)
-	limitAfter = regexp.MustCompile(`^(?:` +
+	limitBefore = regexp.MustCompile(`(?:^|[^\p{L}])(?:up to|as much as|at most|at least|almost|nearly|from|starting at|between(?:\s\d+(?:\s?%|\spercent)?\sand)?|` +
+		`en fazla|en çok|en az|azami|asgari|yaklaşık|neredeyse|(?:maks|max|m[iı]n)(?:[iı]mum|\.)?)(?:\san?)?(?:\s(?:extra|additional|ek|ekstra))?\s?$`)
+	benefitFrom = regexp.MustCompile(`(?:benefit|profit)\p{L}*\sfrom(?:\san?)?\s?$`)
+	limitAfter  = regexp.MustCompile(`^(?:` +
 		// %50'ye varan, %50 indirime varan, %50 indirim oranına ulaşan
 		`\s?['’]?\p{L}*(?:\s\p{L}+)?\s(?:varan|ulaşan)` +
 		// %50'yi bulan, %30'un üzerinde. Must follow directly: "%30 indirimle aradığını
 		// bulan" is no limit.
 		`|(?:\s?['’]?\p{L}{1,4}|\sindirim[ei])\s(?:bulan|aşan|çıkan|ulaşıyor|varıyor|altında|üzerinde)` +
 		// %50'ye kadar. Also directly: "%30 indirim yarına kadar" is about the time.
-		`|(?:['’]\p{L}{1,4}|\s?y?[ea]|\sindirime)\skadar` +
+		`|(?:['’]\p{L}{1,4}|\s?y?[ea]|\sindirime)\s(?:kadar|dek)` +
 		// %20'den başlayan, %20'den fazla, but not "%30 bugün başlayan"
 		`|(?:\s?['’]?(?:l[ae]r)?|\sindirim)[dt][ae]n\s(?:başlayan|fazla)` +
-		`|\s(?:or more|or less|ve üzeri|ve üstü))`)
+		`|\s(?:or more|or less|and up|(?:ve|veya)\s(?:üzeri|üstü|daha fazla)))`)
 )
+
+const months = `ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık` +
+	`|january|february|march|april|may|june|july|august|september|october|november|december`
 
 const rangeSign = `(?:[-–—/]|\s[-–—]\s|\s(?:ile|ila|to)\s|\s?['’]?[dt][ae]n\s)`
 
@@ -92,10 +103,7 @@ func percentages(text string) (found []percentage) {
 		// Fails without digits, with decimals and with a number that is too large.
 		value, err := strconv.Atoi(strings.TrimSpace(digits))
 		before, after = text[:p.start], text[p.end:]
-		p.clear = err == nil &&
-			!isRange(rangeContinues.FindStringSubmatch(after), func(other int) bool { return other > value }) &&
-			!isRange(rangeStarted.FindStringSubmatch(before), func(other int) bool { return other < value }) &&
-			!limitAfter.MatchString(after) && !limitBefore.MatchString(before)
+		p.clear = err == nil && !isInRange(value, before, after) && !isLimit(before, after)
 		if p.clear {
 			p.value = value
 		}
@@ -104,16 +112,39 @@ func percentages(text string) (found []percentage) {
 	return found
 }
 
-// isRange decides whether the number next to a percentage makes it a range. It must
-// be a percentage as well, or go up: "%20-30" and "20-30%" are ranges, but
-// "%30 - 3 gün" and "2026 - %30" are not.
+// isInRange says whether a percentage is one end of a range.
+func isInRange(value int, before, after string) bool {
+	if match := rangeContinues.FindStringSubmatch(after); match != nil && !otherUseAfter.MatchString(after) {
+		if isRange(match, func(other int) bool { return other > value }) {
+			return true
+		}
+	}
+	if match := rangeStarted.FindStringSubmatch(before); match != nil && !otherUseBefore.MatchString(before) {
+		return isRange(match, func(other int) bool { return other < value })
+	}
+	return false
+}
+
+// isRange decides whether the number next to a percentage makes it a range. That
+// number must be a percentage as well, be joined to it, or go up: "%20 - %30",
+// "%50-30" and "%20 - 30" are ranges, but "%30 - 3 kişi" is not.
 func isRange(match []string, goesUp func(other int) bool) bool {
-	if match == nil {
+	if match[1] != "" || match[3] != "" {
+		return true
+	}
+	other, err := strconv.Atoi(match[2])
+	if err != nil || other > 100 { // a year, for example
 		return false
 	}
-	isPercentage := match[1] != "" || match[3] != ""
-	other, err := strconv.Atoi(match[2])
-	return isPercentage || err != nil || goesUp(other)
+	joined := !strings.Contains(match[0], " ")
+	return joined || goesUp(other)
+}
+
+// isLimit says whether the words around a percentage make it an upper or a lower
+// limit. Someone who can "benefit from 30%" gets exactly that.
+func isLimit(before, after string) bool {
+	return limitAfter.MatchString(after) ||
+		limitBefore.MatchString(before) && !benefitFrom.MatchString(before)
 }
 
 func isPartOfWord(before, after string) bool {

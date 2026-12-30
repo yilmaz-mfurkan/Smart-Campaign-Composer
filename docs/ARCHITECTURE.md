@@ -350,7 +350,7 @@ Other offers, such as "100 TL indirim" or free shipping, are described in `messa
 
 ### Offer
 
-Percentages are found by their digits: `%30`, `30%`, `yüzde 30` and `30 percent`. Everything else that looks like a percentage is **unclear**: words ("yüzde otuz"), decimals, ranges ("%20-30", "%20 ile 30 arası"), upper limits ("%50'ye varan", "maksimum %50") and lower limits ("en az %20"). A deadline is not a limit: "%30 indirim yarına kadar" is a flat 30.
+Percentages are found by their digits: `%30`, `30%`, `yüzde 30` and `30 percent`. Everything else that looks like a percentage is **unclear**: words ("yüzde otuz"), decimals, ranges ("%20-30", "%20 ile 30 arası"), upper limits ("%50'ye varan", "maksimum %50") and lower limits ("en az %20"). A deadline is not a limit, and a date, a time or an amount is not the end of a range: "%30 indirim yarına kadar" and "%30 - 31 Aralık'a kadar" are a flat 30. Two numbers joined without a space are a range in both directions, "%50-30" as well.
 
 The words for limits are a list, and a list cannot be complete. A wording that is missing is read as a flat offer. The marketer still sees the offer before the approval.
 

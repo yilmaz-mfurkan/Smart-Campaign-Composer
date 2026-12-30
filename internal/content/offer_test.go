@@ -28,7 +28,21 @@ func TestPercentages(t *testing.T) {
 		"%30 indirim yarına kadar": {yes(30)},
 		"%30 Cuma'ya kadar":        {yes(30)},
 
-		// A second number is only a range if it is larger or a percentage, too.
+		// A second number that is a date, a time or an amount is not a range.
+		"%30 - 31 Aralık'a kadar":        {yes(30)},
+		"%30 - 31.12.2026":               {yes(30)},
+		"Saat 18.00 - %30 indirim":       {yes(30)},
+		"5 Mart 18:30 - %30":             {yes(30)},
+		"%30 - 500 TL ve üzeri":          {yes(30)},
+		"%30 ile 100 TL kupon":           {yes(30)},
+		"%20 - 50 TL kupon":              {yes(20)},
+		"%20 - 1.500 TL üzeri":           {yes(20)},
+		"%20 - 30 gün geçerli":           {yes(20)},
+		"30% - 31 December":              {yes(30)},
+		"benefit from 30% off":           {yes(30)},
+		"benefiting from a 30% discount": {yes(30)},
+
+		// Otherwise it is only a range if it is larger, joined or a percentage.
 		"%30 - 3 gün geçerli":           {yes(30)},
 		"%30-3 gün":                     {yes(30)},
 		"2026 - %30 indirim":            {yes(30)},
@@ -99,6 +113,19 @@ func TestPercentages(t *testing.T) {
 		"%20'den %30'a kadar":         {unclear, unclear},
 		"%20 ve üzeri":                {unclear},
 		"%20/30":                      {unclear},
+		"50-30% indirim":              {unclear},
+		"%50-30 indirim":              {unclear},
+		"%20-30 güneş kreminde":       {unclear}, // not "gün"
+		"12.5-30% off":                {unclear},
+		"discounts from 20%":          {unclear},
+		"%50'ye dek":                  {unclear},
+		"%50 indirime dek":            {unclear},
+		"%30 veya daha fazla":         {unclear},
+		"30% and up":                  {unclear},
+		"up to an extra 50% off":      {unclear},
+		"en fazla ek %50":             {unclear},
+		"neredeyse %50":               {unclear},
+		"almost 50% off":              {unclear},
 		"%50'ye ulaşıyor":             {unclear},
 		"indirim %50'ye varıyor":      {unclear},
 		"%50'den fazla indirim":       {unclear},
