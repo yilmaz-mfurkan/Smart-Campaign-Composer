@@ -188,7 +188,6 @@ func TestSameKeyWithTwoPayloadsAtTheSameTime(t *testing.T) {
 	p.wantAcceptances("key-1", 1)
 }
 
-// Keys held in memory would be lost here, and the message accepted again.
 // The key belongs to the whole payload. The application must hear about it if any part
 // of a message changes between two attempts. New fields are covered automatically.
 func TestEveryFieldBelongsToTheKey(t *testing.T) {
@@ -230,6 +229,7 @@ func TestStorageFailureIsNotATemporaryError(t *testing.T) {
 	p.wantStatus(p.send("key-1", sms("hello")), http.StatusAccepted)
 }
 
+// Keys held in memory would be lost here, and the message accepted again.
 func TestKeysSurviveRestart(t *testing.T) {
 	db := testdb.Connect(t, testdb.NewEmpty(t))
 	before := startTestProvider(t, db)
