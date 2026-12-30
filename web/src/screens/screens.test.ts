@@ -67,7 +67,7 @@ test('a missing count shows no number, and a count of 0 stays a 0', async () => 
   const missing = await render(state('question-missing-count'))
   expect(missing.match(/class="count"/g)).toHaveLength(1)
   const campaign = state('question-missing-count')
-  campaign.combination_counts!.rows.push({ choice: { q2: 'b' }, matched: 0, sms: 0, email: 0 })
+  campaign.clarification!.counts!.combinations.push({ choice: { q2: 'b' }, matched: 0, sms: 0, email: 0 })
   expect((await render(campaign)).match(/class="count"/g)).toHaveLength(2)
 })
 

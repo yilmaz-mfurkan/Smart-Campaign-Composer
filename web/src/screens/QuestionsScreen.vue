@@ -48,7 +48,7 @@ const confirms = computed(() => c.value.questions.some((q) => q.code === 'confir
 const assumed = (list: Assumption[] | null | undefined) => (list?.length ? join(list.map(assumptionText)) : undefined)
 
 const usesOwnText = computed(() => c.value.questions.some((q) => isOwnText(selection.value[q.id])))
-const rows = computed(() => props.campaign.combination_counts?.rows ?? [])
+const rows = computed(() => c.value.counts?.combinations ?? [])
 function optionCount(q: Question, option: string): string | undefined {
   if (q.kind !== 'audience') return undefined
   const row = countOf(c.value, rows.value, selection.value, { [q.id]: option })
@@ -57,14 +57,14 @@ function optionCount(q: Question, option: string): string | undefined {
 
 const countLine = computed(() => {
   const audience = audienceQuestions(c.value)
-  const counts = props.campaign.combination_counts
+  const counts = c.value.counts
   if (audience.length === 0 || !counts) return ''
   if (audience.some((q) => isOwnText(selection.value[q.id]))) return 'Counts appear after your answer has been read.'
   if (audience.some((q) => !selection.value[q.id] && q.code !== 'confirm_understanding')) return 'Recipients are shown when every audience question has an answer.'
-  const row = countOf(c.value, counts.rows, selection.value)
+  const row = countOf(c.value, counts.combinations, selection.value)
   if (!row) return 'There is no count for this combination of answers.'
   const parts = c.value.channels.map((channel) => `${number(row[channel])} can receive ${channelWord[channel]}`)
-  return `${join(parts)}. Counted at ${time(counts.counted_at)}.`
+  return `${join(parts)}. Counted at ${time(counts.reference_time)}.`
 })
 
 const tooLong = (q: Question) => {

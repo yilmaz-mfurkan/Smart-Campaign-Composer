@@ -41,3 +41,8 @@ test('an offer warning names the offer, or says that there is none', () => {
   expect(warning('offer_mismatch', 0).title).toBe('The email mentions a percentage')
   expect(warning('offer_missing', 15).title).toBe('The email doesn’t mention the 15% offer')
 })
+
+test.each(['llm_error', 'invalid_output', 'timeout', 'interrupted'])('the failure %s has a text of its own', (code) => {
+  expect(analysisErrorText({ code }).title).not.toBe(analysisErrorText({ code: 'internal_error' }).title)
+  expect(generationErrorText({ code }, 'sms')).not.toBe(generationErrorText({ code: 'internal_error' }, 'sms'))
+})

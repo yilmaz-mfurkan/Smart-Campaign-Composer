@@ -91,7 +91,7 @@ const ID = '0197f0c2-0000-7000-8000-00000000000a'
 function campaign(more: Partial<Campaign>): Campaign {
   return {
     id: ID, version: 3, read_at: today(14, 6), status: 'analyzing', title: BRIEF, brief: BRIEF, created_at: today(14, 0),
-    approved_at: null, error: null, clarification: null, history: [], combination_counts: null, rule: null, intent: null,
+    approved_at: null, error: null, clarification: null, history: [], rule: null, intent: null,
     offer_evidence: null, assumptions: [], unsupported: [], snapshot: null, channels: [], blockers: [], warnings: [], lengths: [],
     delivery: [], ...more,
   }
@@ -100,8 +100,11 @@ function campaign(more: Partial<Campaign>): Campaign {
 type Row = [choice: Record<string, string>, matched: number, sms: number, email: number]
 const asking = (c: Clarification, rows: Row[], more: Partial<Campaign> = {}) =>
   campaign({
-    status: 'needs_input', title: GOAL, clarification: c, ...more,
-    combination_counts: { counted_at: today(14, 2), rows: rows.map(([choice, matched, sms, email]) => ({ choice, matched, sms, email })) },
+    status: 'needs_input', title: GOAL, ...more,
+    clarification: {
+      ...c,
+      counts: { reference_time: today(14, 2), customers: 5000, combinations: rows.map(([choice, matched, sms, email]) => ({ choice, matched, sms, email })) },
+    },
   })
 
 export function reviewCampaign(more: Partial<Campaign> = {}): Campaign {
@@ -151,7 +154,7 @@ export const states: Record<string, DevState> = {
   brief: { group: 'Brief', name: 'New campaign' },
   'brief-no-examples': { group: 'Brief', name: 'Examples not loaded' },
   analyzing: { group: 'Analysis', name: 'Waiting', campaign: campaign({}) },
-  'analysis-failed': { group: 'Analysis', name: 'Failed', campaign: campaign({ status: 'analysis_failed', error: { code: 'llm_timeout' } }) },
+  'analysis-failed': { group: 'Analysis', name: 'Failed', campaign: campaign({ status: 'analysis_failed', error: { code: 'timeout' } }) },
 
   questions: {
     group: 'Questions', name: 'Several, with a recommendation',
@@ -220,14 +223,14 @@ export const states: Record<string, DevState> = {
   'review-no-text': {
     group: 'Review', name: 'Interrupted and failed',
     campaign: reviewCampaign({
-      channels: [channel('sms', null, 168, { status: 'incomplete', error: INTERRUPTED }), channel('email', null, 181, { status: 'failed', error: { code: 'llm_timeout' } })], lengths: [],
+      channels: [channel('sms', null, 168, { status: 'incomplete', error: INTERRUPTED }), channel('email', null, 181, { status: 'failed', error: { code: 'timeout' } })], lengths: [],
       blockers: [{ code: 'content_missing', field: 'sms.body' }, { code: 'content_missing', field: 'email.subject' }, { code: 'content_missing', field: 'email.body' }],
     }),
   },
   'review-empty': {
     group: 'Review', name: 'No text yet, and an error with earlier text',
     campaign: reviewCampaign({
-      channels: [channel('sms', { body: SMS }, 168, { error: { code: 'llm_timeout' } }), channel('email', null, 181)],
+      channels: [channel('sms', { body: SMS }, 168, { error: { code: 'timeout' } }), channel('email', null, 181)],
       blockers: [{ code: 'content_missing', field: 'email.subject' }, { code: 'content_missing', field: 'email.body' }],
     }),
   },

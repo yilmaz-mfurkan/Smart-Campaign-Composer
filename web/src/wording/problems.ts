@@ -134,29 +134,27 @@ export interface ErrorText {
 export function analysisErrorText(p: Problem | null): ErrorText {
   const saved = 'Your brief is saved.'
   switch (p?.code) {
-    case 'llm_timeout':
-    case 'llm_unavailable':
+    case 'timeout':
       return { title: 'The AI did not answer in time', detail: saved }
-    case 'llm_invalid_output':
+    case 'invalid_output':
       return { title: 'The AI result could not be used', detail: saved }
-    case 'llm_refused':
-      return { title: 'The AI declined this request', detail: `${saved} Try a brief with other words.` }
+    case 'llm_error':
+      return { title: 'The AI gave no answer', detail: saved }
     case 'interrupted':
       return { title: 'Reading was interrupted', detail: saved }
   }
   return { title: 'The brief could not be read', detail: saved }
 }
 
-/** Why a text could not be written. The names of these codes are guesses. */
+/** Why a text could not be written. The codes are those of a failed analysis, which is a guess. */
 export function generationErrorText(p: Problem, channel: Channel): string {
   switch (p.code) {
-    case 'llm_timeout':
-    case 'llm_unavailable':
+    case 'timeout':
       return 'The AI did not answer in time.'
-    case 'llm_invalid_output':
+    case 'invalid_output':
       return `The AI wrote an ${channelWord[channel]} that did not pass our checks.`
-    case 'llm_refused':
-      return 'The AI declined to write it.'
+    case 'llm_error':
+      return 'The AI gave no answer.'
     case 'interrupted':
       return 'Writing was interrupted.'
   }

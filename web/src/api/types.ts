@@ -45,7 +45,24 @@ export interface Clarification {
   intent: Intent
   offer: { status: string; quote?: string; source?: string; values?: number[] }
   questions: Question[]
+  counts?: Counts | null
 }
+
+/** Every combination of answers, counted at the same moment. */
+export interface Counts {
+  reference_time: string
+  customers: number
+  combinations: CombinationCount[]
+}
+
+/** The audience of one combination of answers. A missing row has no number. */
+export interface CombinationCount {
+  choice: Record<string, string>
+  matched: number
+  sms: number
+  email: number
+}
+
 
 export interface Question {
   id: string
@@ -160,14 +177,6 @@ export interface Preview {
   message: Message
 }
 
-/** The audience of one combination of answers. A missing row has no number. */
-export interface CombinationCount {
-  choice: Record<string, string>
-  matched: number
-  sms: number
-  email: number
-}
-
 export interface Snapshot {
   id: number
   matched: number
@@ -197,7 +206,6 @@ export interface Campaign {
 
   clarification: Clarification | null
   history: Round[]
-  combination_counts: { counted_at: string; rows: CombinationCount[] } | null
 
   rule: Rule | null
   intent: Intent | null

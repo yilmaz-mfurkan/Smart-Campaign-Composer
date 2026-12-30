@@ -2,7 +2,7 @@
 
 `api/openapi.yaml` does not exist yet. This is everything the frontend guesses about the API. All of it is in `src/api/types.ts`, `src/api/index.ts` and `src/dev/fixtures.ts`, so only these files should change when the contract arrives.
 
-Not guessed, and used with exactly these names: `Clarification`, `Question`, `Option` and `Recommended` from `internal/campaign/dialog.go`, the answer format, `blockers`, `warnings` and `lengths` from section 7 of the architecture, and the paths and event names from section 11.
+Not guessed, and used with exactly these names: `Clarification` with its `counts`, `Question`, `Option` and `Recommended` from `internal/campaign` (branch `phase-5a-llm-output` at `a79d451`), the codes of a failed analysis, the answer format, `blockers`, `warnings` and `lengths` from section 7 of the architecture, and the paths and event names from section 11.
 
 ## Addresses
 
@@ -30,7 +30,6 @@ Not guessed, and used with exactly these names: `Clarification`, `Question`, `Op
 | `error` | `{code}`, why the analysis failed |
 | `clarification` | The open questions, or `null` |
 | `history` | List of `{clarification, submission, answered_at}`, the oldest first |
-| `combination_counts` | `{counted_at, rows}`. A row is `{choice, matched, sms, email}`, and `choice` maps a question ID to an option ID. It contains every audience question, also `audience`, `changed` and `confirm`. A missing row is shown without a number |
 | `rule`, `intent` | The stored values, or `null` before the review |
 | `offer_evidence` | `{quote, source}`. `source` is `brief` or `answer` |
 | `assumptions` | List of `{condition, field, value}`. Only those that still apply to `rule` |
@@ -71,7 +70,7 @@ Both channels are always in the list, also one that is not selected.
 
 | Place | Codes |
 |---|---|
-| Analysis and writing | `llm_timeout`, `llm_unavailable`, `llm_invalid_output`, `llm_refused`, `interrupted` |
+| Writing a text | `timeout`, `invalid_output`, `llm_error`, `interrupted`, `internal_error`, the same as for the analysis |
 | Requests | `not_found`, `version_conflict`, `stale_answers`, `already_approved`, `campaign_locked` |
 
 Every other code gets a general text. These two are made by the frontend and never come from the API: `server_unreachable` and `not_connected`.
