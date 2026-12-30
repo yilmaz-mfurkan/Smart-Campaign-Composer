@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, useTemplateRef } from 'vue'
+import { isConflict } from '../api/error'
 import type { Channel, Message } from '../api/types'
 import { length, LIMITS } from '../logic/text'
 import { number } from '../wording/format'
 import { channelWord } from '../wording/names'
 import { errorText, type ErrorText } from '../wording/problems'
 import AppDialog from './AppDialog.vue'
+import ConflictNotice from './ConflictNotice.vue'
 import MainButton from './MainButton.vue'
 import NoticeBox from './NoticeBox.vue'
 
@@ -13,6 +15,8 @@ const props = defineProps<{
   channel: Channel
   message: Message | null
   language: string | undefined
+  /** What somebody else saved, or null for no text. The marketer chooses between the two. */
+  latest?: Message | null
   /** Throws if the text was not saved. The dialog then keeps it. */
   save: (message: Message) => Promise<void>
 }>()
@@ -48,7 +52,7 @@ async function submit() {
     await props.save(props.channel === 'email' ? { ...text } : { body: text.body })
     emit('close')
   } catch (e) {
-    error.value = errorText(e)
+    if (!isConflict(e)) error.value = errorText(e)
   } finally {
     busy.value = false
   }
@@ -57,6 +61,13 @@ async function submit() {
 
 <template>
   <AppDialog :title="`Edit ${channelWord[channel]}`" :dirty :busy @close="emit('close')">
+    <ConflictNotice v-if="latest !== undefined">
+      <template v-if="latest">
+        <strong v-if="latest.subject" class="written" :lang="language">{{ latest.subject }}</strong>
+        <span class="written" :lang="language">{{ latest.body }}</span>
+      </template>
+      <span v-else>No text</span>
+    </ConflictNotice>
     <NoticeBox v-if="error" kind="problem" role="alert" :title="error.title" :detail="`${error.detail} Your text is still here.`" />
     <div v-if="channel === 'email'">
       <label for="edit-subject">Subject</label>
@@ -96,8 +107,9 @@ async function submit() {
     </div>
     <p class="muted">Names can make a message longer. The longest version is checked after saving.</p>
     <template #actions="{ close }">
-      <button type="button" class="button" @click="close">Cancel</button>
-      <MainButton small :busy @press="submit">{{ busy ? 'Saving…' : 'Save changes' }}</MainButton>
+      <button v-if="latest !== undefined" type="button" class="button" @click="busy || emit('close')">Use the latest version</button>
+      <button v-else type="button" class="button" @click="close">Cancel</button>
+      <MainButton small :busy @press="submit">{{ busy ? 'Saving…' : latest !== undefined ? 'Save my version' : 'Save changes' }}</MainButton>
     </template>
   </AppDialog>
 </template>

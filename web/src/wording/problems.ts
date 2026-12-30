@@ -131,7 +131,7 @@ export interface ErrorText {
   detail: string
 }
 
-/** Why the brief could not be read. The names of these codes are guesses. */
+/** Why the brief could not be read. */
 export function analysisErrorText(p: Problem | null): ErrorText {
   const saved = 'Your brief is saved.'
   switch (p?.code) {
@@ -147,7 +147,7 @@ export function analysisErrorText(p: Problem | null): ErrorText {
   return { title: 'The brief could not be read', detail: saved }
 }
 
-/** Why a text could not be written. The codes are those of a failed analysis, which is a guess. */
+/** Why a text could not be written. */
 export function generationErrorText(p: Problem, channel: Channel): string {
   switch (p.code) {
     case 'timeout':
@@ -179,8 +179,48 @@ export function errorText(error: unknown): ErrorText {
       return { title: 'This campaign was already approved with different content', detail: 'Nothing else was sent.' }
     case 'campaign_locked':
       return { title: 'This campaign is approved', detail: 'It can no longer be changed.' }
+    case 'wrong_status':
+      return { title: 'This is no longer possible', detail: 'The campaign has moved on. Your change is not saved.' }
+    case 'generation_in_progress':
+      return { title: 'The AI is writing this text', detail: 'Your change is not saved. Try again when the text is ready.' }
+    case 'channel_not_selected':
+      return { title: 'This channel is off', detail: 'Turn it on first.' }
+    case 'payload_mismatch':
+      return { title: 'Something changed before you approved', detail: 'Nothing was sent. Check the campaign and approve again.' }
+    case 'approval_blocked':
+      return { title: 'This campaign can’t be approved yet', detail: 'Nothing was sent. Fix the issues first.' }
+    case 'acknowledgement_required':
+      return { title: 'A warning must be accepted first', detail: 'Nothing was sent. Check the warnings and approve again.' }
+    case 'internal_error':
+      return { title: 'The server had a problem', detail: 'Your last change may not be saved. Try again.' }
     case 'not_found':
       return { title: 'This campaign does not exist', detail: 'Start a new campaign.' }
   }
   return { title: 'Your last change is not saved', detail: 'Try again.' }
+}
+
+/**
+ * Without an answer nobody knows whether the campaign was approved, so this never
+ * says that it failed. The page shows the result as soon as it can load the campaign.
+ */
+export function approvalErrorText(error: unknown): ErrorText {
+  const code = error instanceof ApiError ? error.problem.code : ''
+  if (code === UNREACHABLE || code === 'internal_error')
+    return { title: 'Checking whether it was approved', detail: 'The server did not answer. You can approve again: nothing is sent twice.' }
+  return errorText(error)
+}
+
+/** What is wrong with the answer to one question. */
+export function answerErrorText(p: Problem): string {
+  switch (p.code) {
+    case 'missing_value':
+      return 'This question needs an answer.'
+    case 'too_long':
+      return 'Your answer is too long.'
+    case 'last_round':
+      return 'Choose one of the answers. This is the last round.'
+    case 'control_character':
+      return 'Your answer contains an invisible character. Type it again instead of pasting it.'
+  }
+  return 'This answer can’t be used. Choose another one.'
 }

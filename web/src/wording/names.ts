@@ -1,4 +1,4 @@
-import type { CampaignStatus, Channel, MessageStatus } from '../api/types'
+import type { CampaignStatus, Channel, Intent, MessageStatus } from '../api/types'
 import type { IconName } from '../components/icons'
 
 export const CHANNEL: Record<Channel, string> = { sms: 'SMS', email: 'Email' }
@@ -47,3 +47,7 @@ export const languageName = known(LANGUAGE)
 
 /** Which AI is active. Unknown ones are not guessed. */
 export const aiName = (llm: string | undefined) => ({ mock: 'Demo AI', claude: 'Claude' })[llm ?? '']
+
+export const offerText = (i: Intent) => (i.offer.type === 'percent' ? `${i.offer.value}% off` : 'No offer')
+/** "30% off · Turkish · Friendly" */
+export const detailsText = (i: Intent) => [offerText(i), languageName(i.language), toneName(i.tone)].join(' · ')

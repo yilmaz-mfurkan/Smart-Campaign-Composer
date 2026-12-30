@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { isConflict } from '../api/error'
 import type { Act, Action, Campaign, Channel, ChannelState, Intent, Message, Problem, Rule } from '../api/types'
 import AppIcon from '../components/AppIcon.vue'
 import ApprovalBar from '../components/ApprovalBar.vue'
@@ -14,10 +15,10 @@ import PageHeader from '../components/PageHeader.vue'
 import SetupHistory from '../components/SetupHistory.vue'
 import { approvalHold, approvalRequest } from '../logic/approval'
 import { channelOf } from '../logic/fields'
-import { blockerText, errorText, warningText, type ErrorText, type Fix } from '../wording/problems'
+import { approvalErrorText, blockerText, errorText, warningText, type ErrorText, type Fix } from '../wording/problems'
 
 const props = defineProps<{ campaign: Campaign; act: Act }>()
-const emit = defineEmits<{ reuse: [] }>()
+const emit = defineEmits<{ reuse: []; /** A dialog has something that is not saved. */ editing: [open: boolean] }>()
 
 /* --- one change at a time --- */
 type Place = Channel | 'audience' | 'approval'
@@ -28,6 +29,7 @@ const failure = ref<{ place: Place; text: ErrorText } | null>(null)
 async function run(action: Action) {
   if (running.value) throw new Error('another change is being saved')
   running.value = action.type
+  saved.value = false
   failure.value = null
   try {
     await props.act(action)
@@ -42,39 +44,61 @@ async function change(place: Place, action: Action) {
   try {
     await run(action)
   } catch (e) {
-    failure.value = { place, text: errorText(e) }
+    failure.value = { place, text: action.type === 'approve' ? approvalErrorText(e) : errorText(e) }
+  }
+}
+
+/**
+ * An open edit. It keeps the version it started from, also if a newer state arrives.
+ * Otherwise it could silently replace what somebody else saved.
+ */
+interface Edit {
+  version: number
+  /** The latest version is shown beside the edit, so saving again is a decision. */
+  conflict: boolean
+}
+async function saveEdit(edit: Edit, action: (version: number) => Action) {
+  try {
+    await run(action(edit.conflict ? props.campaign.version : edit.version))
+  } catch (e) {
+    if (isConflict(e)) edit.conflict = true
+    throw e
   }
 }
 
 /* --- channels --- */
 const person = ref(0)
 const customers = computed(() => props.campaign.channels.find((c) => c.previews.length > 0)?.previews.map((p) => p.customer) ?? [])
-const asking = ref<Partial<Record<Channel, 'write' | 'shorten'>>>({})
-const editing = ref<{ channel: Channel; message: Message | null; version: number } | null>(null)
+const asking = ref<Partial<Record<Channel, { what: 'write' | 'shorten'; version: number }>>>({})
+const editing = ref<(Edit & { channel: Channel; message: Message | null }) | null>(null)
 
 const ofChannel = <T extends Problem>(list: T[], channel: Channel) => list.filter((p) => channelOf(p.field) === channel)
 const shownElsewhere = (p: Problem) => channelOf(p.field) !== null
 
 async function fix(s: ChannelState, what: Fix['do']) {
   if (what === 'edit') {
-    // The version from now. If a newer state arrives while the text is edited, the
-    // server must notice that the text was changed by somebody else.
-    editing.value = { channel: s.channel, message: s.message, version: props.campaign.version }
+    editing.value = { channel: s.channel, message: s.message, version: props.campaign.version, conflict: false }
   } else if (what === 'count_again' || what === 'audience') {
     await fixAudience(what)
   } else if (s.message) {
     // Nobody says who wrote the text, so it is never replaced without asking.
-    asking.value[s.channel] = what
+    asking.value[s.channel] = { what, version: props.campaign.version }
     await nextTick()
     document.getElementById(`keep-${s.channel}`)?.focus()
   } else {
-    await write(s.channel, false)
+    await write(s.channel, false, props.campaign.version)
   }
 }
-async function write(channel: Channel, shorten: boolean) {
+async function write(channel: Channel, shorten: boolean, version: number) {
   delete asking.value[channel]
-  await change(channel, { type: 'write', version: props.campaign.version, channel, shorten })
+  await change(channel, { type: 'write', version, channel, shorten })
 }
+/** Only the text that was on the screen when the question was asked may be replaced. */
+async function replace(channel: Channel) {
+  const question = asking.value[channel]
+  if (question) await write(channel, question.what === 'shorten', question.version)
+}
+const textOf = (channel: Channel) => props.campaign.channels.find((c) => c.channel === channel)?.message ?? null
 async function toggle(s: ChannelState) {
   delete asking.value[s.channel]
   const channels = props.campaign.channels.filter((c) => (c === s ? !c.selected : c.selected)).map((c) => c.channel)
@@ -83,25 +107,24 @@ async function toggle(s: ChannelState) {
 async function save(message: Message) {
   const edit = editing.value
   if (!edit) return
-  await run({ type: 'save_message', version: edit.version, channel: edit.channel, message })
+  await saveEdit(edit, (version) => ({ type: 'save_message', version, channel: edit.channel, message }))
   delete asking.value[edit.channel]
 }
 
 /* --- audience and message details --- */
-const setting = ref<{ dialog: 'audience' | 'details'; version: number } | null>(null)
+const setting = ref<(Edit & { dialog: 'audience' | 'details' }) | null>(null)
 function open(dialog: 'audience' | 'details') {
-  // The version from now, for the same reason as with a text.
-  if (!running.value) setting.value = { dialog, version: props.campaign.version }
+  if (!running.value) setting.value = { dialog, version: props.campaign.version, conflict: false }
 }
 async function fixAudience(what: Fix['do']) {
   if (what === 'audience') open('audience')
   if (what === 'count_again') await change('audience', { type: 'count_again', version: props.campaign.version })
 }
 async function saveRule(rule: Rule, changed: boolean) {
-  if (setting.value && changed) await run({ type: 'edit', version: setting.value.version, rule })
+  if (setting.value && changed) await saveEdit(setting.value, (version) => ({ type: 'edit', version, rule }))
 }
 async function saveIntent(intent: Intent) {
-  if (setting.value) await run({ type: 'edit', version: setting.value.version, intent })
+  if (setting.value) await saveEdit(setting.value, (version) => ({ type: 'edit', version, intent }))
 }
 /** The new number is what the marketer waits for, so it gets the focus. */
 async function audienceSaved() {
@@ -109,6 +132,8 @@ async function audienceSaved() {
   await nextTick()
   document.getElementById('audience')?.focus()
 }
+
+watch(() => editing.value !== null || setting.value !== null, (open) => emit('editing', open))
 
 /* --- approval --- */
 // An acceptance is only valid for the audience that was on the screen.
@@ -205,13 +230,13 @@ const viewingBrief = ref(false)
         :lengths="campaign.lengths"
         :person
         :language="campaign.intent?.language"
-        :asking="asking[s.channel] ?? null"
+        :asking="asking[s.channel]?.what ?? null"
         :error="failure?.place === s.channel ? failure.text : null"
         :busy="running !== null"
         @toggle="toggle(s)"
         @fix="fix(s, $event)"
         @keep="delete asking[s.channel]"
-        @replace="write(s.channel, asking[s.channel] === 'shorten')"
+        @replace="replace(s.channel)"
       />
     </div>
 
@@ -242,15 +267,23 @@ const viewingBrief = ref(false)
       busy-text="Counting…"
       :rule="campaign.rule"
       :assumptions="campaign.assumptions"
+      :latest="setting.conflict ? campaign.rule : undefined"
       :save="saveRule"
       @close="setting = null"
       @saved="audienceSaved"
     />
-    <DetailsDialog v-if="setting?.dialog === 'details' && campaign.intent" :intent="campaign.intent" :save="saveIntent" @close="setting = null" />
+    <DetailsDialog
+      v-if="setting?.dialog === 'details' && campaign.intent"
+      :intent="campaign.intent"
+      :latest="setting.conflict ? campaign.intent : undefined"
+      :save="saveIntent"
+      @close="setting = null"
+    />
     <EditTextDialog
       v-if="editing"
       :channel="editing.channel"
       :message="editing.message"
+      :latest="editing.conflict ? textOf(editing.channel) : undefined"
       :language="campaign.intent?.language"
       :save
       @close="editing = null"

@@ -1,5 +1,5 @@
 import { nextTick, ref, type Ref } from 'vue'
-import { ApiError } from '../api/error'
+import { ApiError, isConflict } from '../api/error'
 import type { Problem } from '../api/types'
 import type { FieldProblems } from '../logic/audience'
 import { errorText, type ErrorText } from '../wording/problems'
@@ -8,7 +8,11 @@ import { errorText, type ErrorText } from '../wording/problems'
  * Saves a form and brings every problem to its field. `keyOf` finds the field, and
  * what has none is shown above the form, so no problem gets lost.
  */
-export function useSaving(root: Ref<HTMLElement | null>, keyOf: (field: string | undefined) => string | null) {
+export function useSaving(
+  root: Ref<HTMLElement | null>,
+  keyOf: (field: string | undefined) => string | null,
+  showsConflicts = true,
+) {
   const busy = ref(false)
   const problems = ref<FieldProblems>({})
   const other = ref<Problem[]>([])
@@ -44,7 +48,7 @@ export function useSaving(root: Ref<HTMLElement | null>, keyOf: (field: string |
     } catch (e) {
       busy.value = false
       if (e instanceof ApiError && e.problems.length > 0) await place(e.problems)
-      else failure.value = errorText(e)
+      else if (!isConflict(e) || !showsConflicts) failure.value = errorText(e) // or the dialog shows both versions
       return false
     } finally {
       busy.value = false

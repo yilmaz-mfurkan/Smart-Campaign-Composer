@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { isConflict } from '../api/error'
 import type { Act, Campaign, Intent, Rule } from '../api/types'
 import AppIcon from '../components/AppIcon.vue'
 import MainButton from '../components/MainButton.vue'
@@ -38,7 +39,16 @@ async function show(on: boolean) {
   window.scrollTo(0, 0)
   heading.value?.focus({ preventScroll: true })
 }
-const setUp = (rule: Rule, intent: Intent) => props.act({ type: 'edit', version: manual.value!.version, rule, intent })
+async function setUp(rule: Rule, intent: Intent) {
+  const form = manual.value!
+  try {
+    await props.act({ type: 'edit', version: form.version, rule, intent })
+  } catch (e) {
+    // The error is shown, and there is no other version of these values to compare.
+    if (isConflict(e)) form.version = props.campaign.version
+    throw e
+  }
+}
 </script>
 
 <template>

@@ -17,7 +17,7 @@ const audience = reactive(toAudienceDraft(null))
 const details = reactive(toDetailsDraft(null))
 
 const root = useTemplateRef<HTMLElement>('root')
-const { busy, problems, other, failure, save: saving } = useSaving(root, (field) => audienceKey(field, audience) ?? detailsKey(field))
+const { busy, problems, other, failure, save: saving } = useSaving(root, (field) => audienceKey(field, audience) ?? detailsKey(field), false)
 
 async function submit() {
   const { rule, problems: inRule } = toRule(audience)

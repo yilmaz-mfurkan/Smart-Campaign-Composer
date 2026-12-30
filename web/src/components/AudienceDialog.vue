@@ -2,11 +2,14 @@
 import { computed, onMounted, reactive, useTemplateRef } from 'vue'
 import type { Assumption, Problem, Rule } from '../api/types'
 import { audienceKey, toAudienceDraft, toRule } from '../logic/audience'
+import { ruleText } from '../wording/rule'
 import AppDialog from './AppDialog.vue'
 import AudienceFields from './AudienceFields.vue'
+import ConflictNotice from './ConflictNotice.vue'
 import MainButton from './MainButton.vue'
 import { useSaving } from './saving'
 import SavingProblems from './SavingProblems.vue'
+import SentenceText from './SentenceText.vue'
 
 const props = defineProps<{
   title: string
@@ -17,6 +20,8 @@ const props = defineProps<{
   assumptions: Assumption[]
   /** What the server found when this rule was sent before. */
   found?: Problem[]
+  /** What somebody else saved. The marketer chooses between the two. */
+  latest?: Rule
   /** Throws if the rule was not accepted. The dialog then keeps it. */
   save: (rule: Rule, changed: boolean) => Promise<void>
 }>()
@@ -39,12 +44,14 @@ async function submit() {
 
 <template>
   <AppDialog :title :dirty :busy @close="emit('close')">
+    <ConflictNotice v-if="latest"><SentenceText :parts="ruleText(latest)" /></ConflictNotice>
     <SavingProblems :failure :other />
     <div ref="root"><AudienceFields v-model="draft" v-model:problems="problems" :assumptions :busy /></div>
     <template #actions="{ close }">
-      <small class="note">{{ note }}</small>
-      <button type="button" class="button" @click="close">Cancel</button>
-      <MainButton small :busy @press="submit">{{ busy ? busyText : button }}</MainButton>
+      <small class="note">{{ latest ? '' : note }}</small>
+      <button v-if="latest" type="button" class="button" @click="busy || emit('close')">Use the latest version</button>
+      <button v-else type="button" class="button" @click="close">Cancel</button>
+      <MainButton small :busy @press="submit">{{ busy ? busyText : latest ? 'Save my version' : button }}</MainButton>
     </template>
   </AppDialog>
 </template>
