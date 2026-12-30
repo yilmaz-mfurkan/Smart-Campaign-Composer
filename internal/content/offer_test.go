@@ -39,6 +39,8 @@ func TestPercentages(t *testing.T) {
 		"%20 - 1.500 TL üzeri":           {yes(20)},
 		"%20 - 30 gün geçerli":           {yes(20)},
 		"30% - 31 December":              {yes(30)},
+		"%30 - 2027 kampanyası":          {yes(30)}, // more than 100 is no percentage
+		"2027-%30 indirim":               {yes(30)},
 		"benefit from 30% off":           {yes(30)},
 		"benefiting from a 30% discount": {yes(30)},
 
