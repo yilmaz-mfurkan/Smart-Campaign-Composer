@@ -269,7 +269,9 @@ The answers to one round:
 
 **Recipient counts** depend on all answers together. `Combinations` returns the rule for each combination, so the UI can show the right number for every selection. There are at most 54: three questions with three options, times two for `changed`. That is why all changes are one question. A combination without any condition is left out, and choosing it is an error.
 
-Counting them is planned. One count took about 7 ms with the 5,000 demo customers, so 54 should take about 0.4 seconds. That is an estimate. The checkpoint that builds the counting measures all 54 together on the demo data, with the slowest conditions, and records the result here.
+**All of them are counted for one moment** (`campaign.CountCombinations`): with one reference time, and in one read-only `REPEATABLE READ` transaction. Two options that select the same customers therefore always show the same number, also while customers sign up. The counts are stored with the questions, so the history shows what the marketer saw. The review has a snapshot of its own with a later time, so its number can differ slightly.
+
+**Measured cost:** 0.7 to 0.8 seconds for 54 combinations with 5,000 demo customers, on a laptop and in the test containers. Every rule had six types of conditions that hardly rule anyone out. This happens in the background after an LLM call of several seconds, and the bundled examples have at most 3 combinations. `make test ARGS="-run MostExpensiveCounts -v"` repeats the measurement.
 
 **Assumptions** are listed for the certain conditions (`assumptions` next to `conditions`), for each option and for the result (see [Assumptions](#assumptions)). For "Sepetinde ürün bırakan müşterilere hatırlatalım", the marketer therefore sees the assumed 30 days before confirming. The label of a chosen option counts as read, so "At least 1,000 TL" is no assumption after a click on it. A rule written by the marketer has none.
 
@@ -1133,6 +1135,7 @@ Scenarios about approval, content and the LLM are added together with those part
 | Go HTTP client loses a reused connection | One attempt produces one request |
 | Old generation finishes after a new one | The new content is kept |
 | Invalid JSON or invented offer | Rejected, and approval stays blocked |
+| Customers sign up while the combinations are counted | All numbers describe the same moment |
 | Two options that are valid alone but not together | The analysis is rejected before the marketer sees it |
 | Answers to an earlier round, or to an analysis that was repeated | Rejected, and nothing changes |
 | Empty rule or rule without a scope from the editor | Rejected. It never becomes "every customer" |

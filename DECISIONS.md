@@ -218,6 +218,8 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 - **Conditions are protected between rounds.** At first, only the label of a chosen option was given to the next analysis. If the LLM forgot it, the audience became larger without a word, and one of our tests even expected that. The backend now keeps selections itself, and asks if a later analysis contradicts them or the brief conditions. The price is one more click when the marketer wanted the change, such as "Ankara instead of İstanbul".
 - **All contradictions are one question.** One for each condition would double the combinations every time, and all of them are counted. The marketer who wants to mix both sides uses the rule editor.
 
+- **Counts for all combinations** come from one transaction and one reference time. We estimated 0.4 seconds for the 54 most expensive ones and measured 0.7 to 0.8. One large statement needed 0.06 seconds, but only without the JIT compiler of Postgres, and about 1 second with it. The simple loop is fast enough in the background, so we kept it.
+
 **Example:** "Added to cart but did not purchase in the last 30 days" can mean no purchase *after the cart addition* or no purchase *at all in 30 days*. The marketer sees both options with recipient counts, and the first is recommended because the reminder is about that cart.
 
 **Trade-off:** Detecting ambiguity depends on the LLM, and the backend cannot verify it. The readable rule on the review screen is the last safeguard, and evaluation measures how often a model is confidently wrong.

@@ -60,6 +60,7 @@ type Clarification struct {
 	Intent      jsontext.Value       `json:"intent"`
 	Offer       llm.Offer            `json:"offer"`
 	Questions   []Question           `json:"questions"`
+	Counts      *Counts              `json:"counts,omitzero"`
 }
 
 // Question is a question to the marketer. Those of the LLM have a text, and those
