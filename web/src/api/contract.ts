@@ -338,8 +338,9 @@ export interface components {
             /** Format: date-time */
             approved_at: string | null;
             /**
-             * @description Why the analysis failed, only in `analysis_failed`. Codes: `llm_error`,
-             *     `invalid_output`, `timeout`, `interrupted`, `internal_error`.
+             * @description Why the analysis failed, only in `analysis_failed`. Codes: `llm_error`, `refused`,
+             *     `invalid_output`, `timeout`, `interrupted`, `internal_error`. `refused` means that
+             *     the AI did not want to answer. Another try would probably end in the same way.
              */
             error: components["schemas"]["Problem"] | null;
             /** @description The open questions, only in `needs_input` */
@@ -490,8 +491,8 @@ export interface components {
             /** @description The stored text. It stays while a new one is written. */
             message: components["schemas"]["Message"] | null;
             /**
-             * @description Why the last generation failed. Codes: `llm_error`, `invalid_output`, `timeout`,
-             *     `interrupted`, `internal_error`. For `invalid_output`, `meta.problems` lists what was
+             * @description Why the last generation failed. Codes: `llm_error`, `refused`, `invalid_output`,
+             *     `timeout`, `interrupted`, `internal_error`. For `invalid_output`, `meta.problems` lists what was
              *     wrong with the text.
              */
             error: components["schemas"]["Problem"] | null;
