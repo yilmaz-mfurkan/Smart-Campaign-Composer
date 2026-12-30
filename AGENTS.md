@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phases 1 (foundation), 2 (mock provider) and 3 (delivery) are complete. Phase 4a (audience rules and snapshots) is built and waits for review, 4b (content rules) is not started. Nothing uses the audience code yet. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
+**Current state: phases 1 (foundation), 2 (mock provider) and 3 (delivery) are complete. Phase 4a (audience rules and snapshots) is complete. Phase 4b (content rules, blockers and warnings) is built and waits for review. Nothing uses the code of phase 4 yet. `api` only has health checks, so messages can only be created directly in the database.** Update this line as the project grows.
 
 ## Read first
 
@@ -64,6 +64,9 @@ Breaking one of these is a bug even if all tests pass.
 - `segment.Rule{}` is not "all customers". A rule that cannot be turned into SQL is an error. Never leave a condition out, because that makes the audience larger.
 - Money is whole kuruş in Go and `numeric` in Postgres, never a float.
 - Two statements in one transaction can see different data. Counts and members of a snapshot must come from one statement.
+- Count and send the result of `content.Personalize`, never a text that was put together in another way. The lengths would differ.
+- "yüzden" is not "yüzde", and "%30 indirim yarına kadar" is not an upper limit. Add an example to `TestPercentages` before changing how percentages are found.
+- Store the basis of a text from the start of its generation, together with the text. The basis at the end can be another one.
 - Do not hold a database connection or transaction while waiting or during an HTTP call.
 - Do not put the permit query and the claim in one transaction.
 - A cancelled context also cancels the cleanup. Store results and give permits back with `cleanUp`, which has its own time limit. Steps that share one time limit must run at the same time, or a blocked one uses up the time of the others.

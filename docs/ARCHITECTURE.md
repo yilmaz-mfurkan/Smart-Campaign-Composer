@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** Built so far: audience rules and snapshots ([5](#5-audience)), the delivery of approved messages ([8](#8-delivery)), the mock provider ([9](#9-mock-provider)), the database schema and seed data ([10](#10-database-schema)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** Built so far: audience rules and snapshots ([5](#5-audience)), content rules ([6](#6-content-rules)), the check before an approval (part of [7](#7-review-and-approval)), the delivery of approved messages ([8](#8-delivery)), the mock provider ([9](#9-mock-provider)), the database schema and seed data ([10](#10-database-schema)), the Compose setup and health checks ([13](#13-configuration-and-deployment)), and the test environment ([14](#14-testing-strategy)). Everything else is planned. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -166,7 +166,7 @@ Input is the brief (at most 2,000 characters) and any earlier answers. Output is
 Backend checks:
 
 - Every condition has a known type and valid values.
-- `offer.evidence` appears in the brief or in an answer. An invented offer is rejected.
+- `offer.evidence` appears in the brief or in an answer, and proves the value. An invented or contradicting offer is rejected. If the quote cannot be read for certain, the marketer is asked (see [Content rules](#offer)).
 - `channels` defaults to both when the brief does not mention one.
 - An empty condition list is never treated as "everyone" (see [Audience](#5-audience)).
 
@@ -183,7 +183,7 @@ Each option in an audience question carries its own condition, so choosing an op
 
 ### Stage 2: content
 
-One call per selected channel. The input is only the validated `intent` fields plus the longest value length for each personalization variable. The raw brief and customer data are never sent. The output is `body` for SMS, and `subject` and `body` for email.
+One call per selected channel. The input is only the validated conditions of the rule, the validated `intent` without its evidence, and the longest value length for each personalization variable. The raw brief and customer data are never sent. The output is `body` for SMS, and `subject` and `body` for email.
 
 Partial text is streamed to the UI as a draft. Validation runs on the complete text, and approval stays blocked until it passes. The "shorten with AI" action uses the same call with the current text and the reason it failed.
 
@@ -320,14 +320,53 @@ The number of all customers, the counts and the members come from **one SQL stat
 |---|---|
 | At most 160 characters after personalization, for every recipient | SMS body |
 | At most 80 characters after personalization, for every recipient | Email subject |
-| Only `{{first_name}}`, `{{last_name}}` and `{{city}}` | All text |
-| Percentage matches the confirmed offer | LLM output: corrected automatically. Manual edits: warning only |
-| No links or phone numbers | LLM output |
+| At most 5,000 characters after personalization, for every recipient | Email body |
+| One line | Email subject |
+| Only `{{first_name}}`, `{{last_name}}` and `{{city}}`. Any other `{` or `}` is an error | All text |
+| Percentages match the confirmed offer | LLM output: one corrective call. Manual edits: warning only |
+| No links or phone numbers | LLM output: one corrective call |
 | Plain text only. The backend adds the HTML template and escapes values | Email body |
 
 Text is normalized to Unicode NFC and counted in code points in both the backend and the frontend. The backend result is authoritative.
 
-Content remembers the rule and intent it was written for. If either changes, the message is marked stale and the marketer chooses to undo the change, regenerate, or keep the message. Changing `channels` does not make content stale. A disabled channel keeps its text, makes no LLM calls and does not block approval.
+"Every recipient" means every customer of the snapshot who agreed to the channel. The longest length is returned even if everything fits. A channel without recipients has no length.
+
+One function replaces the variables for length checks, previews and messages. It goes through the text once, because a customer can be named `{{city}}`, and removes line breaks from values, because one in a subject could add an email header.
+
+**Previews** show the text for three invented customers, rendered like the real messages. They are not a validation: the longest name in the audience can be longer.
+
+### Intent
+
+| Field | Allowed |
+|---|---|
+| `offer` | `{"type": "none"}`, or `percent` with a whole `value` from 1 to 100. Must be present |
+| `tone` | `friendly`, `formal`, `playful`, `urgent` |
+| `language` | `tr`, `en` |
+| `message_goal` | 1 to 200 characters |
+
+Other offers, such as "100 TL indirim" or free shipping, are described in `message_goal`. No code checks them.
+
+### Offer
+
+Percentages are found by their digits: `%30`, `30%`, `yüzde 30` and `30 percent`. Everything else that looks like a percentage is **unclear**: words ("yüzde otuz"), decimals, ranges ("%20-30") and upper limits ("%50'ye varan").
+
+| Evidence of the LLM | Result |
+|---|---|
+| Proves exactly the value | Accepted |
+| Not in the brief or an answer, or proves another value | Wrong: one corrective call |
+| Unclear, or several percentages | The marketer is asked |
+
+The percentages are read from the brief at the position of the quote. "%50" quoted from "%50'ye varan" is therefore unclear as well.
+
+In a text, every percentage must be clear and equal to the offer. After the one corrective call, generated text that is still wrong is not stored. Text that only leaves out the offer is stored with a warning.
+
+### Stale content
+
+Content remembers the rule and intent it was written for, and is stale while the current ones have other values. Order, spelling, spaces and the evidence do not matter, and restoring the old values makes the text current again. The marketer chooses to undo the change, regenerate, or keep the message. A manual edit alone does not make stale text current.
+
+Planned with the generation of content: a generation keeps the rule and intent from its start and stores them in the same update as its text, only if its `generation_id` is still current.
+
+Changing `channels` does not make content stale. A disabled channel keeps its text, makes no LLM calls and does not block approval.
 
 ## 7. Review and approval
 
@@ -343,22 +382,34 @@ The API computes whether a campaign can be approved. The UI only displays the re
     }
   ],
   "warnings": [
-    { "code": "large_audience", "meta": { "share": 0.62, "threshold": 0.5 } }
+    { "code": "large_audience", "field": "audience", "requires_acknowledgement": true, "meta": { "share": 0.62, "threshold": 0.5 } },
+    { "code": "offer_mismatch", "field": "sms.body", "requires_acknowledgement": false, "meta": { "offer": 30 } }
+  ],
+  "lengths": [
+    { "field": "sms.body", "limit": 160, "longest": 172, "too_long": 3 }
   ]
 }
 ```
 
 | Blocker | Cause |
 |---|---|
-| `content_missing`, `content_too_long`, `unknown_variable` | Content of a selected channel is not valid |
-| `content_stale` | The rule or intent changed after the text was written |
+| `content_missing`, `content_too_long`, `unknown_variable`, `subject_not_one_line` | Content of a selected channel is not valid |
+| `content_stale` | The rule or intent has other values than the ones the text was written for |
 | `generation_in_progress` | A selected channel is still being generated |
 | `no_channel_selected` | No channel is enabled |
 | `no_eligible_recipients` | No selected channel has a recipient with consent |
-| `empty_audience` | The rule matches nobody |
+| `empty_audience` | The rule matches nobody. Shown alone, because nothing else matters yet |
 | `snapshot_expired` | The snapshot is too old |
 
-If only one selected channel has no eligible recipients, the campaign continues with the other, and content errors of the empty channel do not block approval. Warnings that need explicit acceptance are sent back in `acknowledged`.
+| Warning | Cause | Must be acknowledged |
+|---|---|---|
+| `large_audience` | More than half of all customers match, before consent is considered. Exactly half is not a warning | Yes |
+| `channel_without_recipients` | One selected channel has no eligible recipients, and the other has some | No |
+| `offer_mismatch`, `offer_missing` | The text has another percentage than the offer, an unclear one or none | No |
+
+If only one selected channel has no eligible recipients, the campaign continues with the other, and the content of the empty channel is not checked. Warnings that need explicit acceptance are sent back in `acknowledged`. An acknowledgement counts only for the snapshot of the same request, because the audience can grow with the next one.
+
+The check returns an error if the snapshot belongs to another version of the rule. It measures every recipient each time: about 60 ms for 5,000 customers and 2.3 seconds for 200,000. For much larger audiences, the API should keep the lengths until the snapshot or the text changes.
 
 ### Approval request
 
@@ -921,6 +972,11 @@ Scenarios about approval, content and the LLM are added together with those part
 | `429` or open circuit while another worker is claiming | Nothing is sent. The message returns to the queue and uses no retry budget |
 | Late result from before the circuit opened | The message is updated, the circuit is not |
 | Test permit with nothing to send | The next request can be the test immediately |
+| The LLM quotes "%50" from "%50'ye varan", or its value contradicts the quote | The offer is not accepted |
+| Rule changed and restored, conditions reordered, other evidence | The content is not stale |
+| A very long name of a customer without consent | Does not count for the length |
+| Refreshed audience with longer names | The length blocks the approval, and the content is not stale |
+| Exactly half of all customers, and one more | Only one more is a warning |
 | A rule that was never validated (`Rule{}`), also if the error is ignored | Nobody is selected, and no snapshot is stored |
 | Customers change while a snapshot is created | All counts and members describe the state before the change |
 | Spending of exactly the limit, one kuruş less and one kuruş more | Exactly the limit is included |
@@ -970,9 +1026,9 @@ Scenarios about approval, content and the LLM are added together with those part
 ```text
 cmd/                api, worker, setup, provider, eval
 internal/
-  campaign/         snapshots. Planned: states, versions, approval, blockers
+  campaign/         snapshots, stale content, blockers and warnings. Planned: states, versions, approval
   segment/          rule validation and SQL building
-  content/          limits, variables, offer checks
+  content/          intent, variables, lengths, offer checks, previews
   llm/              shared interface, Claude client, mock
   delivery/         pacer, claiming, limiter, retries, periodic checks
   httpapi/          handlers and SSE
@@ -1012,6 +1068,7 @@ Dependency rules: `delivery` never imports `llm`, and `provider` imports no othe
 - **One API instance.** Partial text is kept in memory and is lost on restart.
 - **One queue per channel.** A very large campaign delays the ones behind it.
 - **SMS length follows the case rule of 160 characters.** Real SMS with characters such as `ş` or `ğ` is split into shorter segments.
+- **Only percentages are checked as offers.** Amounts in lira, free shipping and percentages in words ("yarı fiyatına") are not. Links and phone numbers that are disguised on purpose can be missed.
 - **No authentication**, and no opt-out text in messages.
 
 ## 17. Open items
