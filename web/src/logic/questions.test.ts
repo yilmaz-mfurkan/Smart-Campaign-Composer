@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import type { Clarification, CombinationCount, Question } from '../api/types'
+import type { Clarification, CombinationCount, Question, Round } from '../api/types'
 import {
-  answersOf, countOf, firstOpen, initialSelection, isConfirmation, openQuestions, ownTextAllowed, type Selection,
+  answersOf, countOf, firstOpen, initialSelection, isConfirmation, openQuestions, ownTextAllowed, unsentTexts, type Selection,
 } from './questions'
 
 const question = (q: Partial<Question> & { id: string }): Question => ({
@@ -114,4 +114,16 @@ describe('counts', () => {
   test('no rows at all', () => {
     expect(countOf(c, [], pick({ q1: 'a', q2: 'a' }))).toBeNull()
   })
+})
+
+test('an own text is unsent unless the history contains it', () => {
+  const typed = { id: 'c1', texts: ['En az 2.000 TL'] }
+  const round = (id: string, text: string): Round => ({
+    clarification: { ...clarification([]), id }, answered_at: '', submission: { clarification_id: id, answers: [{ question: 'q1', text }] },
+  })
+  expect(unsentTexts(typed, [])).toEqual(['En az 2.000 TL'])
+  expect(unsentTexts(typed, [round('c1', 'En az 2.000 TL')])).toEqual([])
+  expect(unsentTexts(typed, [round('c1', 'Answer of another tab')])).toEqual(['En az 2.000 TL'])
+  expect(unsentTexts(typed, [round('c0', 'En az 2.000 TL')])).toEqual(['En az 2.000 TL'])
+  expect(unsentTexts({ id: 'c1', texts: [' '] }, [])).toEqual([])
 })

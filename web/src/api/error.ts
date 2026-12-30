@@ -3,6 +3,9 @@ import type { Campaign, Problem } from './types'
 /** Used when no answer of the server arrived, so nobody knows what happened. */
 export const UNREACHABLE = 'server_unreachable'
 
+/** Somebody changed the campaign since this version was on the screen. */
+export const isConflict = (e: unknown) => e instanceof ApiError && e.problem.code === 'version_conflict'
+
 export class ApiError extends Error {
   readonly status: number
   readonly problem: Problem

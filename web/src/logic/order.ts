@@ -1,3 +1,5 @@
+import type { Campaign, DeliveryEvent } from '../api/types'
+
 interface Read {
   version: number
   read_at: string
@@ -19,4 +21,14 @@ export function isNewer(state: Read, current: Read): boolean {
 function instant(time: string): [seconds: number, fraction: string] {
   const fraction = /\.(\d+)/.exec(time)?.[1] ?? ''
   return [Date.parse(time.replace(/\.\d+/, '')), fraction.padEnd(9, '0')]
+}
+
+/**
+ * Puts the counts of an event into the campaign. Counts of another version are left
+ * out: the state of that version is on its way, and until then the rest of the screen
+ * would be older than its version says.
+ */
+export function withDelivery(state: Campaign, event: DeliveryEvent): Campaign {
+  if (event.version !== state.version || !isNewer(event, state)) return state
+  return { ...state, read_at: event.read_at, delivery: event.delivery }
 }

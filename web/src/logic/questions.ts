@@ -1,4 +1,4 @@
-import type { Clarification, CombinationCount, Question, Submission } from '../api/types'
+import type { Clarification, CombinationCount, Question, Round, Submission } from '../api/types'
 import { length, LIMITS } from './text'
 
 /** The marketer chose an option or writes an own text. Without an entry, nothing is chosen. */
@@ -79,4 +79,21 @@ export function countOf(
   const ids = Object.keys(wanted)
   if (ids.length === 0) return null
   return rows.find((row) => ids.every((id) => row.choice[id] === wanted[id])) ?? null
+}
+
+/** Own texts that are typed for one set of questions. */
+export interface Typed {
+  id: string
+  texts: string[]
+}
+
+export const typedTexts = (c: Clarification, selection: Selection): Typed => ({
+  id: c.id,
+  texts: Object.values(selection).flatMap((s) => (isOwnText(s) ? [s.text] : [])),
+})
+
+/** Those the server never got, because the questions were answered somewhere else. */
+export function unsentTexts(typed: Typed, history: Round[]): string[] {
+  const sent = history.filter((r) => r.clarification.id === typed.id).flatMap((r) => r.submission.answers.map((a) => a.text))
+  return typed.texts.filter((text) => text.trim() !== '' && !sent.includes(text))
 }
