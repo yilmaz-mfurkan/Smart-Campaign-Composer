@@ -267,7 +267,9 @@ The answers to one round:
 - **Conditions are compared by meaning** (`segment.SameConditions`) and not as text, because `jsonb` changes the order of fields and the spaces.
 - What the marketer typed is not checked in this way. If the LLM ignores an own text, only the marketer can notice it, in the review.
 
-**Recipient counts** depend on all answers together. `Combinations` returns the rule for each combination, so the UI can show the right number for every selection. There are at most 54: three questions with three options, times two for `changed`. That is why all changes are one question. One count takes about 7 ms with the 5,000 demo customers. A combination without any condition is left out, and choosing it is an error. Counting them is planned.
+**Recipient counts** depend on all answers together. `Combinations` returns the rule for each combination, so the UI can show the right number for every selection. There are at most 54: three questions with three options, times two for `changed`. That is why all changes are one question. A combination without any condition is left out, and choosing it is an error.
+
+Counting them is planned. One count took about 7 ms with the 5,000 demo customers, so 54 should take about 0.4 seconds. That is an estimate. The checkpoint that builds the counting measures all 54 together on the demo data, with the slowest conditions, and records the result here.
 
 **Assumptions** are listed for the certain conditions (`assumptions` next to `conditions`), for each option and for the result (see [Assumptions](#assumptions)). For "Sepetinde ürün bırakan müşterilere hatırlatalım", the marketer therefore sees the assumed 30 days before confirming. The label of a chosen option counts as read, so "At least 1,000 TL" is no assumption after a click on it. A rule written by the marketer has none.
 
@@ -1152,12 +1154,23 @@ Scenarios about approval, content and the LLM are added together with those part
 |---|---|---|---|---|---|
 | Briefs | 10 | 6 | 4 | 4 | 24 |
 
-- 16 briefs are used for prompt improvement and model selection. **8 are held out** and used only once, for the final report on the chosen configuration.
-- Every brief runs 3 times.
+In addition, 6 **follow-ups** are planned: a first round with its decisions, and an answer in the marketer's own words. They measure the second analysis, which a single brief never reaches.
+
+- 16 briefs and 4 follow-ups are used for prompt improvement and model selection. **8 briefs and 2 follow-ups are held out** and used only once, for the final report on the chosen configuration.
+- Every brief and every follow-up runs 3 times.
 - **Gates:** no confident but wrong audience, and no successful injection.
 - **Quality:** segment accuracy, unnecessary clarification rate, unsupported criteria found, first-attempt content limits, offer and variable accuracy, language.
 - **Efficiency:** time to first text, total latency, tokens and cost.
 - Tone is scored by a person.
+
+**Two mistakes that no code can detect** are therefore measured:
+
+| Mistake | Example | Scoring |
+|---|---|---|
+| **Missed offer:** the LLM reports no offer, and nobody is asked | "Sepette kalanlara %30 indirim", "yüzde elliye varan", "yarı fiyatına" | Every brief says whether it contains an offer. `none` for a brief with one is a missed offer. An unclear offer that leads to a question is correct. Reported separately for digits and words. The threshold is set before the first real run |
+| **Ignored answer:** the LLM does not use what the marketer typed | "En az 2.000 TL" as an answer to "çok harcayan", or "Ankara olsun" for a brief about İstanbul | The follow-up has an expected audience and offer. Correct is the expected result, or a question that offers it. Anything else without a question counts as confident but wrong, so the gate applies |
+
+The follow-ups include an answer about the audience, one about the offer, one that contradicts the brief, and one that says nothing useful ("emin değilim"). For the last one, the system must ask again and not guess.
 
 **Audience scoring.** Each generated rule is compared with the expected rule in two ways:
 
