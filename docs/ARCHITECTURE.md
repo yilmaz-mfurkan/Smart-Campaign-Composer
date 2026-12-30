@@ -526,6 +526,8 @@ Every worker runs these checks once per second. All of them use conditional upda
 
 One blocked row must not stop the recovery of everything else. The checks skip locked rows and look at them again in the next round, and each check has a limit of 5 seconds.
 
+A worker that freezes in the middle of a transaction keeps the lock of its message. Postgres ends such a transaction once it has been idle for 5 seconds (`idle_in_transaction_session_timeout`, set only for the connections of the workers). Idle means that the transaction is open and Postgres waits for the next query of the worker. It is not a limit for the length of a transaction: a running query, or one that waits for a lock, is not ended by it, and connections without an open transaction are not affected. The message can then be claimed or recovered by another worker. When the frozen worker continues, its transaction fails: a claim that was not committed sends nothing, and a result that was not stored is lost like after a crash.
+
 | Check | Action |
 |---|---|
 | Expired leases | Record `lease_expired`, then return to `pending` or finish |
@@ -843,6 +845,7 @@ flowchart LR
 | Time for running requests at shutdown | 6 s, plus 2 s to store results |
 | Lease | 15 s |
 | One periodic check | At most 5 s |
+| Idle transaction of a worker | Ended by Postgres after 5 s without a query. Running and waiting queries do not count |
 | Pause after a failed connection | 5 s |
 | Circuit breaker | Opens after 10 failures in a row, for 30 s |
 | Retry budget | 10 failures |
@@ -890,7 +893,7 @@ Scenarios about approval, content and the LLM are added together with those part
 | Every response lost until the budget is used | One accepted message, and the message ends as `unknown` |
 | Worker killed after acceptance, before storing the result | 2 requests, 1 acceptance. Attempts are `lease_expired`, then `accepted` |
 | Worker frozen past its lease, then resumed | No burst and no overwritten result |
-| Worker frozen in the middle of a transaction | Everything else is recovered. Its own message is recovered when the process ends |
+| Worker frozen while claiming or while storing a result, then resumed | The campaign completes while the worker is still frozen. One accepted message, and no late request |
 | One message or campaign is locked | The periodic checks recover everything else |
 | 429 in both `Retry-After` formats | The channel waits, the other channel continues |
 | Several 429 responses at the same time with different `Retry-After` values | The channel resumes after the latest one. Waits are not added together, and no retry budget is used |
@@ -978,7 +981,7 @@ Dependency rules: `delivery` never imports `llm`, and `provider` imports no othe
 - **After the provider recovers, sending can take up to about 30 seconds to resume.**
 - **A database row that stays locked for more than 2 seconds loses a result.** The transactions of the application are much shorter, so this needs a worker that is frozen in the middle of one, a manual query or a frozen database. A message is still never accepted twice, because its key does not change.
   - *The message is locked:* its result is not stored. The lease expires, the attempt counts as ambiguous and uses one of the 10 failures, and the message is retried. This happens even if the answer was a `429`. If no later attempt gets a clear answer, the message ends as `unknown`, although it may have been accepted.
-  - *The lock does not end:* that message waits until it does, and its campaign is not completed. The lock of a worker ends with its process. Other messages and campaigns are not affected.
+  - *The lock does not end:* that message waits until it does, and its campaign is not completed. For a frozen worker this takes 5 seconds, because its transaction is idle. A transaction outside the workers, such as a manual one, has no such limit. Other messages and campaigns are not affected.
   - *The channel is locked:* the limiter does not learn the result. The pause of a `429` is lost until the next `429`, and a failure does not count for the circuit breaker. After a test request, or if its permit could not be given back, the channel stays blocked for up to 10 seconds.
 - **Consent has a gap of milliseconds** between the check and the request.
 - **A customer who purchases after the snapshot may still get the message.** Only consent and destination are checked again.

@@ -126,43 +126,80 @@ func TestWorkerProcess(t *testing.T) {
 		s.wantReport(others + 1)
 	})
 
-	// The worst moment to freeze: the worker keeps the lock of a message for as long as
-	// it exists. Everything else must still be recovered.
-	t.Run("frozen in a transaction", func(t *testing.T) {
-		s := newSystem(t, 1)
-		id := s.add(1)
-		frozen := s.start(program)
-		s.waitForAnswer(0)
-		tx, err := s.db.Begin(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback(context.Background())
-		if _, err := tx.Exec(context.Background(), `UPDATE messages SET lease_until = now() - interval '1 minute'`); err != nil {
-			t.Fatal(err)
-		}
-		s.release[0]() // the worker wants to store the result, and waits for our lock
-		s.waitForLock()
-		frozen.freeze()
-		if err := tx.Commit(context.Background()); err != nil { // now it has the lock
-			t.Fatal(err)
-		}
+	// The worst moment to freeze: the worker holds the lock of a message. Postgres ends
+	// the transaction after 5 seconds, so the campaign does not wait for the worker.
+	for _, tt := range []struct {
+		name     string
+		held     int
+		lock     string // the query of the worker that waits for this is its last one
+		attempts []string
+		log      string // what the worker says about its lost transaction
+	}{
+		{"claiming a message", 0, `LOCK TABLE message_attempts IN SHARE MODE`,
+			[]string{"accepted"}, "cannot get the next message"},
+		{"storing a result", 1, `UPDATE messages SET lease_until = now()`,
+			[]string{"lease_expired", "accepted"}, "not completely stored"},
+	} {
+		t.Run("frozen while "+tt.name, func(t *testing.T) {
+			s := newSystem(t, tt.held)
+			id := s.add(1)
+			var frozen *process
+			if tt.held > 0 {
+				frozen = s.start(program)
+				s.waitForAnswer(0)
+			}
+			tx, err := s.db.Begin(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			if _, err := tx.Exec(context.Background(), tt.lock); err != nil {
+				t.Fatal(err)
+			}
+			if tt.held > 0 {
+				s.release[0]()
+			} else {
+				frozen = s.start(program)
+			}
+			s.waitForLock()
+			frozen.freeze()
+			if err := tx.Commit(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if !s.isLocked(id) {
+				t.Fatal("the frozen worker does not hold the lock")
+			}
 
-		other := s.add(2)
-		s.exec(`UPDATE messages SET status = 'sending', claim_no = 1, lease_until = now(),
-			retry_deadline = now() + interval '30 minutes' WHERE id = $1`, other)
-		s.exec(`INSERT INTO message_attempts (message_id, claim_no) VALUES ($1, 1)`, other)
-		s.runWorker()
-		s.waitForStatus(other, "sent")
-		s.wantMessage(id, "sending", "?")
+			// The campaign completes although the worker is still frozen.
+			stop := s.runWorker()
+			testdb.WaitFor(t, "the lock to end", func() bool { return !s.isLocked(id) })
+			s.waitForStatus(id, "sent")
+			testdb.WaitFor(t, "the campaign to complete", func() bool {
+				var status string
+				s.scan(`SELECT status FROM campaigns WHERE id = $1`, []any{s.campaign}, &status)
+				return status == "completed"
+			})
+			if !frozen.isFrozen() {
+				t.Fatal("the worker is not frozen any more")
+			}
 
-		// The lock ends with the process, and then this message is recovered as well.
-		frozen.signal(syscall.SIGKILL)
-		s.waitForStatus(id, "sent")
-		s.wantMessage(id, "sent", "lease_expired", "accepted")
-		s.wantRequests(id, 2)
-		s.wantReport(2)
-	})
+			// It continues, and notices that its transaction is gone.
+			frozen.signal(syscall.SIGCONT)
+			frozen.waitForLog(`"level":"ERROR"`, tt.log)
+			s.wantMessage(id, "sent", tt.attempts...)
+			s.wantRequests(id, len(tt.attempts))
+			s.wantReport(1)
+
+			// It still works, now without help.
+			stop()
+			s.scan(`INSERT INTO campaigns (brief, status) VALUES ('brief', 'sending') RETURNING id`, nil, &s.campaign)
+			next := s.add(2)
+			s.waitForStatus(next, "sent")
+			s.wantRequests(next, 1)
+			s.wantReport(2)
+			s.wantRequests(id, len(tt.attempts)) // and nothing was sent late
+		})
+	}
 }
 
 // system is everything around the worker: a database with one approved campaign, and
@@ -258,6 +295,13 @@ func (s *system) waitForStatus(id, status string) {
 	})
 }
 
+func (s *system) isLocked(id string) bool {
+	s.t.Helper()
+	var free int
+	s.scan(`SELECT count(*) FROM (SELECT 1 FROM messages WHERE id = $1 FOR UPDATE SKIP LOCKED) x`, []any{id}, &free)
+	return free == 0
+}
+
 // waitForLock waits until a query is blocked by a lock.
 func (s *system) waitForLock() {
 	s.t.Helper()
@@ -339,18 +383,20 @@ func (s *system) wantReport(accepted int) {
 	}
 }
 
-// runWorker runs a worker inside the test.
-func (s *system) runWorker() {
-	ctx, stop := context.WithCancel(context.Background())
+// runWorker runs a worker inside the test, until stop is called or the test ends.
+func (s *system) runWorker() (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		delivery.NewWorker(s.db, s.providerURL).Run(ctx)
 	}()
-	s.t.Cleanup(func() {
-		stop()
+	stop = func() {
+		cancel()
 		<-done
-	})
+	}
+	s.t.Cleanup(stop)
+	return stop
 }
 
 type process struct {
@@ -397,10 +443,12 @@ func (p *process) signal(signal syscall.Signal) {
 func (p *process) freeze() {
 	p.t.Helper()
 	p.signal(syscall.SIGSTOP)
-	testdb.WaitFor(p.t, "the process to be frozen", func() bool {
-		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", p.cmd.Process.Pid))
-		return err == nil && bytes.Contains(stat, []byte(") T ")) // the state follows the name
-	})
+	testdb.WaitFor(p.t, "the process to be frozen", p.isFrozen)
+}
+
+func (p *process) isFrozen() bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", p.cmd.Process.Pid))
+	return err == nil && bytes.Contains(stat, []byte(") T ")) // the state follows the name
 }
 
 // waitForLog waits for a line that contains all parts.

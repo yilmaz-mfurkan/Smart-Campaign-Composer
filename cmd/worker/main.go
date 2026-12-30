@@ -45,6 +45,10 @@ func run() error {
 	// The default depends on the number of CPUs. Queries are short and nobody holds
 	// a connection while waiting, so a few are enough for all senders.
 	config.MaxConns = 10
+	// If this process freezes in the middle of a transaction, Postgres ends it. The
+	// locks would otherwise stay for as long as the process exists, and the campaign
+	// could not complete. A transaction here never waits for anything but Postgres.
+	config.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "5s"
 	// The pool connects on first use, so the process also starts and reports its
 	// health while the database is down. It must not depend on ctx: results are
 	// still stored after SIGTERM.

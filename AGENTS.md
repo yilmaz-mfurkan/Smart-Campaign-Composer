@@ -64,7 +64,7 @@ Breaking one of these is a bug even if all tests pass.
 - Do not hold a database connection or transaction while waiting or during an HTTP call.
 - Do not put the permit query and the claim in one transaction.
 - A cancelled context also cancels the cleanup. Store results and give permits back with `cleanUp`, which has its own time limit. Steps that share one time limit must run at the same time, or a blocked one uses up the time of the others.
-- A worker that is frozen in a transaction keeps its row locks. A query that works through many rows must use `SKIP LOCKED`.
+- A worker that is frozen in a transaction keeps its row locks until Postgres ends the idle transaction after 5 seconds. A query that works through many rows must use `SKIP LOCKED`.
 - `WriteTimeout` and nginx buffering break SSE.
 - `docker compose up --build` can silently keep old containers, and then a new migration does not run. Run `docker compose down` first.
 - Pass the API key to the Anthropic SDK explicitly. Otherwise it looks for other credentials.

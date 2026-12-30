@@ -96,6 +96,8 @@ The time is measured from before the permit query, because the worker cannot kno
 
 **Trade-off:** A crash between writing the row and sending cannot be told apart from a crash after sending. We treat both as ambiguous and count them against the budget. This can waste one retry, but a message that always crashes its worker is not retried forever.
 
+**Frozen workers:** A lease does not help while a frozen worker holds the lock of the message in an open transaction. Postgres therefore ends a worker's transaction once it has been idle for 5 seconds, which means that Postgres is waiting for the worker and not the other way round. We first accepted that such a message waits until the process ends, but one frozen worker could then keep a campaign from completing. The timeout is set only for the workers. It does not limit slow queries or waiting for a lock. The transactions of the workers never wait for anything but Postgres, so in practice only a worker that has stopped running can reach it.
+
 **What changed:** The budget was 5 failures, used up after about 15 seconds. In a simulation, a provider that answered `503` for 20 seconds lost every unsent message of a small campaign. With 10 failures and up to 2 minutes between them, a message survives about 6 minutes. The price is that a message that always fails also takes that long to end.
 
 Due retries are also claimed before new messages now. Ordering by time alone made a retry wait behind every message that was already due. A weighted order, such as three retries for each new message, only makes a difference when almost every request fails, and then new messages would fail as well.
