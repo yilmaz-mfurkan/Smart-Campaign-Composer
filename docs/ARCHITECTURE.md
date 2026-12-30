@@ -1008,7 +1008,7 @@ Each side owns its schema. `setup` migrates only the application database, and t
 | `GET /campaigns/{id}/events` | Server-Sent Events |
 
 - `GET`, every change and the SSE `state` event return the same campaign model.
-- **The title** is the message goal of the campaign, and the start of the brief until there is one. It is calculated and not stored, so it cannot be outdated.
+- **The title** is the message goal as soon as the LLM understood one, and the brief until then. It is calculated and not stored, so it cannot be outdated.
 - **`own_text_allowed`** says whether the current questions still accept an answer in the marketer's own words. In the last round, they do not.
 - LLM work returns `202` immediately. Results arrive over SSE.
 - Edits carry `version`. An outdated version returns `409 version_conflict` with the current campaign. The client keeps the edit, shows the latest version and never sends it again by itself.

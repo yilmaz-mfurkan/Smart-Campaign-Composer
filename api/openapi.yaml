@@ -81,7 +81,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
     patch:
       operationId: editCampaign
-      summary: Change the rule, the intent, the channels or texts
+      summary: Change the rule, the intent, the channels or a text
       description: |
         Only in `review`, and in `analysis_failed` to continue without the AI. There, `rule`
         and `intent` are both required, and both channels are selected if `channels` is
@@ -425,8 +425,9 @@ components:
     Title:
       type: string
       minLength: 1
-      maxLength: 200
-      description: The message goal once there is one. Before that, the start of the brief.
+      description: |
+        The message goal as soon as the AI understood one, also while questions are open.
+        Before that, the whole brief.
 
     Campaign:
       type: object
@@ -553,9 +554,10 @@ components:
       type: object
       description: |
         `ALL_CUSTOMERS` has no conditions, and `SEGMENT` has at least one. All conditions must
-        be true. Each type can be used once.
+        be true. Each type can be used once. A response always contains `conditions`. A request
+        can leave them out for `ALL_CUSTOMERS`.
       additionalProperties: false
-      required: [scope, conditions]
+      required: [scope]
       properties:
         scope:
           type: string
@@ -985,10 +987,12 @@ components:
           description: The whole new selection. An empty list selects none.
           uniqueItems: true
           items: { $ref: '#/components/schemas/Channel' }
-        messages:
-          x-may-change: 5c
-          description: Only the texts that change. An email needs both parts.
-          $ref: '#/components/schemas/Messages'
+        channel:
+          description: The channel of `message`. The two are always sent together.
+          $ref: '#/components/schemas/Channel'
+        message:
+          description: The whole new text. An email needs both parts.
+          $ref: '#/components/schemas/Message'
 
     ApprovalRequest:
       type: object
