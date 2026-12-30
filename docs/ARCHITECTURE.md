@@ -322,6 +322,12 @@ Queries receive a reference time as a parameter and never call SQL `now()`:
 - **Normal form.** Conditions are sorted by type and cities by name, without repetitions. Two rules that differ only in order or spelling are therefore equal.
 - **Errors** list every problem with a code and a field, and contain no values, so they can be logged. The values are available separately for the response to the marketer.
 
+### Assumptions
+
+For "sepete ekleyip almayanlar", a rule needs a period that the brief does not contain. Every value of a rule that is not written in the brief or in an answer is therefore listed as an assumption, with its condition and field. Code compares the values, so the LLM cannot forget to mention one.
+
+The comparison is strict. "Son 1 ay" does not contain 30 days, and the 30 in "%30 indirim" is not a period. Listing too much costs a look, and listing too little hides a guess.
+
 ### Snapshot
 
 A snapshot stores the exact customers matching the rule, their personalization values and their channel consent at that moment. The review screen shows the matched count and the eligible count per channel.
