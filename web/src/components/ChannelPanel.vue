@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ChannelState, Length, Message, Problem, Warning } from '../api/types'
+import { joinMissing } from '../logic/approval'
 import { LIMITS } from '../logic/text'
 import { count, number } from '../wording/format'
 import { CHANNEL, channelWord } from '../wording/names'
@@ -49,7 +50,7 @@ const notices = computed<Notice[]>(() => {
     return [{ key: 'writing', kind: 'neutral', title: `Writing ${name.value}…`, detail, fixes: [] }]
   }
   const list: Notice[] = []
-  let problems = props.blockers
+  let problems = joinMissing(props.blockers)
   if (!hasText.value && (s.status === 'failed' || s.status === 'incomplete')) {
     // These say why the text is missing, so the missing text is not a notice of its own.
     problems = problems.filter((b) => b.code !== 'content_missing')
@@ -58,13 +59,6 @@ const notices = computed<Notice[]>(() => {
         ? { key: 'failed', kind: 'problem', title: `The ${name.value} could not be written`, detail: s.error ? generationErrorText(s.error, s.channel) : 'Something went wrong.', fixes: [FIX.tryAgain, FIX.writeMyself] }
         : { key: 'incomplete', kind: 'problem', title: 'Writing was interrupted', detail: 'The unfinished text was not saved.', fixes: [FIX.write, FIX.writeMyself] },
     )
-  } else if (!hasText.value) {
-    // An email has two missing parts, and one text brings both.
-    const missing = problems.filter((b) => b.code === 'content_missing')
-    if (missing.length > 1) {
-      problems = problems.filter((b) => b.code !== 'content_missing')
-      list.push({ ...blockerText({ code: 'content_missing', field: s.channel }), key: 'missing', kind: 'problem' })
-    }
   }
   for (const b of problems) list.push({ ...blockerText(b), key: `${b.code} ${b.field}`, kind: 'problem' })
   const outdated = problems.some((b) => b.code === 'content_stale')

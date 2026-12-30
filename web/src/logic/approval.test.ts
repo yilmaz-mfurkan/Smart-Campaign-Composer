@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { Problem, Warning } from '../api/types'
-import { approvalHold, approvalRequest, type ApprovalInput } from './approval'
+import { approvalHold, approvalRequest, type ApprovalInput, joinMissing } from './approval'
 import { reviewCampaign } from '../dev/fixtures'
 
 const large: Warning = { code: 'large_audience', field: 'audience', requires_acknowledgement: true }
@@ -64,4 +64,14 @@ describe('the request', () => {
     expect(approvalRequest(c, ['large_audience', 'offer_missing']).acknowledged).toEqual(['large_audience'])
     expect(approvalRequest(reviewCampaign(), ['large_audience']).acknowledged).toEqual([])
   })
+})
+
+test('an email without any text is one issue, because one text solves both blockers', () => {
+  const missing = (field: string) => ({ code: 'content_missing', field })
+  const all = [missing('sms.body'), missing('email.subject'), missing('email.body')]
+  expect(joinMissing(all)).toEqual([missing('sms.body'), missing('email')])
+  // Only a missing subject stays a missing subject.
+  expect(joinMissing([missing('email.subject')])).toEqual([missing('email.subject')])
+  const stale = { code: 'content_stale', field: 'email' }
+  expect(joinMissing([stale, missing('email.body')])).toEqual([stale, missing('email.body')])
 })

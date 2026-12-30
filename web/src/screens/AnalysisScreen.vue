@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
-import { isConflict } from '../api/error'
 import type { Act, Campaign, Intent, Rule } from '../api/types'
 import AppIcon from '../components/AppIcon.vue'
 import MainButton from '../components/MainButton.vue'
@@ -29,26 +28,19 @@ async function retry() {
 }
 
 /* --- without the AI --- */
-const manual = ref<{ version: number } | null>(null)
+const opened = ref(false)
 const showing = ref(false)
 const heading = useTemplateRef<HTMLElement>('heading')
 async function show(on: boolean) {
-  manual.value ??= { version: props.campaign.version }
-  showing.value = on // "Back" only hides the form, so nothing typed is lost
+  opened.value = true
+  showing.value = on // "Back" and another try only hide the form, so nothing typed is lost
   await nextTick()
   window.scrollTo(0, 0)
   heading.value?.focus({ preventScroll: true })
 }
-async function setUp(rule: Rule, intent: Intent) {
-  const form = manual.value!
-  try {
-    await props.act({ type: 'edit', version: form.version, rule, intent })
-  } catch (e) {
-    // The error is shown, and there is no other version of these values to compare.
-    if (isConflict(e)) form.version = props.campaign.version
-    throw e
-  }
-}
+// Always with the current version. The form starts from nothing, so it cannot replace
+// what somebody else saved, and "Try again" raises the version for this page, too.
+const setUp = (rule: Rule, intent: Intent) => props.act({ type: 'edit', version: props.campaign.version, rule, intent })
 </script>
 
 <template>
@@ -69,7 +61,7 @@ async function setUp(rule: Rule, intent: Intent) {
       </template>
       <blockquote class="written">{{ campaign.brief }}</blockquote>
       <NoticeBox v-if="error && !showing" kind="problem" role="alert" :title="error.title" :detail="error.detail" />
-      <ManualSetup v-if="failure && manual" v-show="showing" :save="setUp" @back="show(false)" />
+      <ManualSetup v-if="opened" v-show="failure && showing" :save="setUp" @back="show(false)" />
       <div v-if="failure && !showing" class="row wrap buttons">
         <span class="row wrap">
           <button type="button" class="button" :aria-disabled="busy || undefined" @click="busy || show(true)">Set up manually</button>

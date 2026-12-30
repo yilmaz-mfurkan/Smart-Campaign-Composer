@@ -28,7 +28,7 @@ export type Hold =
 export function approvalHold(i: ApprovalInput): Hold | null {
   // Writing ends by itself, so it is no issue to fix.
   const problems = i.blockers.filter((b) => b.code !== 'generation_in_progress')
-  if (problems.length > 0) return { kind: 'problems', problems }
+  if (problems.length > 0) return { kind: 'problems', problems: joinMissing(problems) }
   if (i.blockers.length > 0)
     return { kind: 'writing', channels: i.blockers.map((b) => channelOf(b.field)).filter((c) => c !== null) }
   if (i.saving) return { kind: 'saving' }
@@ -37,6 +37,13 @@ export function approvalHold(i: ApprovalInput): Hold | null {
   const warnings = i.warnings.filter((w) => w.requires_acknowledgement && !i.acknowledged.includes(w.code))
   if (warnings.length > 0) return { kind: 'acknowledge', warnings }
   return null
+}
+
+/** An email without text misses its subject and its message, and one text brings both. */
+export function joinMissing(problems: Problem[]): Problem[] {
+  const isPart = (p: Problem) => p.code === 'content_missing' && (p.field === 'email.subject' || p.field === 'email.body')
+  if (problems.filter(isPart).length < 2) return problems
+  return problems.filter((p) => !isPart(p) || p.field === 'email.subject').map((p) => (isPart(p) ? { ...p, field: 'email' } : p))
 }
 
 /** Everything the marketer sees, so the server can compare it with what is stored. */
