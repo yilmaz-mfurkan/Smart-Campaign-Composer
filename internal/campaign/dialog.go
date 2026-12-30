@@ -53,10 +53,13 @@ type Clarification struct {
 	ID         string         `json:"id"`
 	Round      int            `json:"round"`
 	Conditions jsontext.Value `json:"conditions"`
-	Channels   []string       `json:"channels"`
-	Intent     jsontext.Value `json:"intent"`
-	Offer      llm.Offer      `json:"offer"`
-	Questions  []Question     `json:"questions"`
+	// Assumptions are the values in Conditions that the marketer never wrote. Those
+	// of an option are with the option.
+	Assumptions []segment.Assumption `json:"assumptions"`
+	Channels    []string             `json:"channels"`
+	Intent      jsontext.Value       `json:"intent"`
+	Offer       llm.Offer            `json:"offer"`
+	Questions   []Question           `json:"questions"`
 }
 
 // Question is a question to the marketer. Those of the LLM have a text, and those
@@ -197,7 +200,9 @@ func (d *Dialog) Receive(brief, analysisID string, a llm.Analysis, confirm bool)
 	}
 	everyone := d.Decisions.EveryCustomer && changed == nil && len(a.Questions) == 0
 	if d.Decisions.Rule == nil && !everyone {
-		c.Questions = audienceQuestions(brief, d.typed(), a, changed, confirm)
+		texts := append([]string{brief}, d.words()...)
+		c.Assumptions = assumptions(a.Conditions, texts)
+		c.Questions = audienceQuestions(a, changed, confirm, texts)
 	}
 	if d.Decisions.OfferPercent == nil && (a.Offer.Status == llm.OfferUnclear || a.Offer.Status == llm.OfferUnproven) {
 		c.Questions = append(c.Questions, offerQuestion(a.Offer))
@@ -216,6 +221,16 @@ func (d *Dialog) Receive(brief, analysisID string, a llm.Analysis, confirm bool)
 	return d.resolve(brief, c, nil)
 }
 
+// assumptions returns the values in validated conditions that are not in the texts.
+// An empty list is no valid rule, and it has no assumptions either.
+func assumptions(conditions jsontext.Value, texts []string) []segment.Assumption {
+	rule, err := segment.ParseSegment(conditions)
+	if err != nil {
+		return nil
+	}
+	return rule.Assumptions(texts...)
+}
+
 // isEmptyList is only for conditions that were validated before.
 func isEmptyList(conditions jsontext.Value) bool {
 	var list []jsontext.Value
@@ -232,20 +247,20 @@ func (d *Dialog) undecided(criteria []string) (open []string) {
 	return open
 }
 
-func audienceQuestions(brief string, typed []string, a llm.Analysis, changed *Question, confirm bool) (questions []Question) {
-	texts := append([]string{brief}, typed...)
+func audienceQuestions(a llm.Analysis, changed *Question, confirm bool, texts []string) (questions []Question) {
 	if changed != nil {
+		for i, o := range changed.Options {
+			changed.Options[i].Assumptions = assumptions(o.Conditions, texts)
+		}
 		questions = append(questions, *changed)
 	}
 	for i, q := range a.Questions {
 		question := Question{ID: fmt.Sprintf("q%d", i+1), Kind: AboutAudience, Text: q.Text, Quote: q.Quote}
 		for j, o := range q.Options {
-			option := Option{ID: string(rune('a' + j)), Label: o.Label, Detail: o.Detail, Conditions: o.Conditions}
-			// An option without conditions has no assumptions either.
-			if rule, err := segment.ParseSegment(o.Conditions); err == nil {
-				option.Assumptions = rule.Assumptions(append([]string{o.Label, o.Detail}, texts...)...)
-			}
-			question.Options = append(question.Options, option)
+			question.Options = append(question.Options, Option{
+				ID: string(rune('a' + j)), Label: o.Label, Detail: o.Detail, Conditions: o.Conditions,
+				Assumptions: assumptions(o.Conditions, append([]string{o.Label, o.Detail}, texts...)),
+			})
 		}
 		if r := q.Recommendation; r != nil {
 			question.Recommended = &Recommended{Option: question.Options[0].ID, Reason: r.Reason, Quote: r.Quote}

@@ -519,3 +519,41 @@ func TestCombinations(t *testing.T) {
 		t.Errorf("confirmation: got %+v, error %v", combinations, err)
 	}
 }
+
+// The marketer confirms the certain conditions as well. A value they never wrote
+// must be visible before that, and not only for options and at the end.
+func TestAssumptionsOfTheCertainConditions(t *testing.T) {
+	for brief, want := range map[string]string{
+		"Sepetinde ürün bırakan müşterilere hatırlatalım":              "[{abandoned_cart within_days 30}]",
+		"Son 30 günde sepetinde ürün bırakan müşterilere hatırlatalım": "[]",
+	} {
+		in := llm.AnalysisInput{Brief: brief}
+		reply, err := llm.Mock{}.Analyze(t.Context(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &conversation{T: t, brief: brief}
+		c.receive("x", string(reply.JSON), true)
+		c.wantQuestions("confirm")
+		if got := fmt.Sprint(c.Current.Assumptions); got != want {
+			t.Errorf("%s: got %s, want %s", brief, got, want)
+		}
+	}
+}
+
+// A condition that is kept or in conflict has the same right to be explained. The
+// marketer typed 90 days in the second round, but never 30.
+func TestAssumptionsInALaterRound(t *testing.T) {
+	c := newConversation(t)
+	c.answer(submit("round-1", q1a+`,{"question":"q2","text":"Son 90 günde en az 2.000 TL"},`+offerNone+","+without))
+	c.receive("round-2", output(`[{"type":"city","in":["İstanbul"]},{"type":"abandoned_cart","within_days":90}]`, noOffer, women, spentQuestion), false)
+	c.wantQuestions("changed", "q1")
+	q := c.Current.Questions[0]
+	if got := fmt.Sprint(q.option("earlier").Assumptions, q.option("new").Assumptions, c.Current.Assumptions); got != "[{abandoned_cart within_days 30}] [] []" {
+		t.Errorf("got %s", got)
+	}
+	c.receive("round-2-again", output(istanbul, noOffer, women, spentQuestion), false)
+	if got := fmt.Sprint(c.Current.Assumptions); got != "[{abandoned_cart within_days 30}]" {
+		t.Errorf("kept selection: got %s", got)
+	}
+}

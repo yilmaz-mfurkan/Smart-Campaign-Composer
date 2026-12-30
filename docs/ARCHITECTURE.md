@@ -268,7 +268,7 @@ The answers to one round:
 
 **Recipient counts** depend on all answers together. `Combinations` returns the rule for each combination, so the UI can show the right number for every selection. There are at most 54: three questions with three options, times two for `changed`. That is why all changes are one question. One count takes about 7 ms with the 5,000 demo customers. A combination without any condition is left out, and choosing it is an error. Counting them is planned.
 
-**Assumptions** are listed for each option and for the result (see [Assumptions](#assumptions)). The label of a chosen option counts as read, so "At least 1,000 TL" is no assumption after a click on it. A rule written by the marketer has none.
+**Assumptions** are listed for the certain conditions (`assumptions` next to `conditions`), for each option and for the result (see [Assumptions](#assumptions)). For "Sepetinde ürün bırakan müşterilere hatırlatalım", the marketer therefore sees the assumed 30 days before confirming. The label of a chosen option counts as read, so "At least 1,000 TL" is no assumption after a click on it. A rule written by the marketer has none.
 
 ### Stage 2: content
 
