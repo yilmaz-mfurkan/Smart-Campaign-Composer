@@ -158,15 +158,20 @@ func TestTooLongBlocksApproval(t *testing.T) {
 // check creates a snapshot of everybody and checks both texts with it.
 func (c *testCampaign) check(sms, subject string) Review {
 	c.t.Helper()
+	return c.checkSnapshot(c.mustCreate(rule(c.t, segment.AllCustomers, "")), reference, sms, subject)
+}
+
+func (c *testCampaign) checkSnapshot(s Snapshot, now time.Time, sms, subject string) Review {
+	c.t.Helper()
 	b := basis(c.t, basisRule, `{"offer":{"type":"none"},"tone":"formal","language":"tr","message_goal":"x"}`)
 	b.Rule = rule(c.t, segment.AllCustomers, "")
 	r, err := CheckCampaign(context.Background(), c.db, State{
-		Basis: b, RuleVersion: 7, Snapshot: c.mustCreate(b.Rule),
+		Basis: b, RuleVersion: 7, Snapshot: s,
 		Channels: []ChannelContent{
 			{Channel: content.SMS, Message: content.Message{Body: sms}, Basis: b},
 			{Channel: content.Email, Message: content.Message{Subject: subject, Body: "Merhaba"}, Basis: b},
 		},
-	}, reference)
+	}, now)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -236,6 +241,21 @@ func TestTextThatIsEmptyForARecipientBlocksApproval(t *testing.T) {
 	if r := c.check("Merhaba {{last_name}}", "Merhaba"); len(r.Blockers) > 0 {
 		t.Errorf("got blockers %q for a text that is never empty", blockers(r))
 	}
+}
+
+// The messages get the values of the snapshot. Checking the current ones would
+// check other texts than the ones that are sent.
+func TestLengthsComeFromTheSnapshot(t *testing.T) {
+	c := newTestCampaign(t)
+	c.exec(`UPDATE customers SET first_name = 'Can'`)
+	s := c.mustCreate(rule(t, segment.AllCustomers, ""))
+	want := []Length{{Field: "sms.body", Limit: 160, Longest: 3}, {Field: "email.subject", Limit: 80, Longest: 3},
+		{Field: "email.body", Limit: 3000, Longest: 7}}
+
+	c.exec(`UPDATE customers SET first_name = 'Abdurrahman'`)
+	c.wantLengths(c.checkSnapshot(s, reference, "{{first_name}}", "{{first_name}}"), want...)
+	c.exec(`UPDATE customers SET sms_consent = false, email_consent = false`)
+	c.wantLengths(c.checkSnapshot(s, reference, "{{first_name}}", "{{first_name}}"), want...)
 }
 
 // A refreshed audience can have longer names, but the text still fits the rule.
