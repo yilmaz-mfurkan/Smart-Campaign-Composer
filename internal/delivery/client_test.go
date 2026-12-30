@@ -221,8 +221,11 @@ func TestDeliveryDoesNotImportLLMOrProvider(t *testing.T) {
 		t.Fatal("found no imports")
 	}
 	for _, path := range pkg.Imports {
-		if strings.HasSuffix(path, "/internal/llm") || strings.HasSuffix(path, "/internal/provider") {
-			t.Errorf("delivery imports %s", path)
+		// The campaign package imports llm, so it would bring it along.
+		for _, forbidden := range []string{"/internal/llm", "/internal/campaign", "/internal/provider"} {
+			if strings.HasSuffix(path, forbidden) {
+				t.Errorf("delivery imports %s", path)
+			}
 		}
 	}
 }
