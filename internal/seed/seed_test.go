@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/segment"
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/testdb"
 )
 
@@ -110,6 +111,26 @@ func TestNoEventBeforeSignup(t *testing.T) {
 	}
 	if tooEarly > 0 {
 		t.Fatalf("%d events of %d customers happened before the signup", tooEarly, customers)
+	}
+}
+
+// A rule selects customers by the spelling of the city in our list. A customer
+// with any other spelling could never be selected.
+func TestEveryCityCanBeSelected(t *testing.T) {
+	cities := map[string]bool{}
+	for _, c := range Generate(time.Now()).Customers {
+		cities[c.City] = true
+	}
+	for city := range cities {
+		rule, err := segment.ParseSegment([]byte(`[{"type":"city","in":["` + city + `"]}]`))
+		if err != nil {
+			t.Errorf("%s: %v", city, err)
+			continue
+		}
+		stored, err := rule.ConditionsJSON()
+		if want := `[{"type":"city","in":["` + city + `"]}]`; err != nil || string(stored) != want {
+			t.Errorf("got %s, error %v, want the same spelling as in %s", stored, err, want)
+		}
 	}
 }
 

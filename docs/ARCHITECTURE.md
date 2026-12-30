@@ -280,7 +280,12 @@ A rule is a flat list of conditions joined with AND. Each condition maps to a SQ
 | `total_spent` | Have total spending within a range |
 | `signed_up` | Signed up in the last N days |
 
-Queries receive a reference time as a parameter and never call SQL `now()`.
+Queries receive a reference time as a parameter and never call SQL `now()`:
+
+- **The last N days** are N times 24 hours before the reference time, without that exact first moment. The reference time itself is included.
+- **Everything after the reference time is ignored:** later purchases, cart additions and signups. "All customers" are those who had signed up by then.
+- **Total spending** is the sum of all purchases ever made, and 0 for a customer without any. Both limits are included. Amounts are compared as `numeric`.
+- **A rule that cannot be turned into SQL is an error**, and never a condition that is left out. The SQL that comes with the error is `false`, so ignoring the error selects nobody.
 
 `audience_scope` is either `SEGMENT` or `ALL_CUSTOMERS`. `SEGMENT` with no conditions is rejected, and so is `ALL_CUSTOMERS` combined with conditions.
 
