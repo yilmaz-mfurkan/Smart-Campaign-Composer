@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: phases 1 to 4 are complete, and so are 5a (reading LLM output, questions and answers, mock LLM), 5b (analysis with the database) and the checkpoint with content generation, approval, the HTTP endpoints and SSE for delivery. A campaign goes from the brief to the last message through the API, with the mock. Next is Claude, tested with a fake server, and then live text. The frontend is built in its own worktree against `api/openapi.yaml`.** Update this line as the project grows.
+**Current state: the backend is complete except for the live text and the demo tools, which come only if time is left. A campaign goes from the brief to the last message through the API, with the mock or with Claude. Claude is tested with a local server (`internal/testclaude`) and was never called for real. The frontend is built in its own worktree against `api/openapi.yaml`.** Update this line as the project grows.
 
 ## Read first
 
@@ -84,7 +84,9 @@ Breaking one of these is a bug even if all tests pass.
 - The answer to a request and an event both come from `Service.View`. Do not read a part of a campaign in another way: `read_at` would not fit.
 - A test that counts the queries waiting for a lock must first wait for the texts, because storing one takes the same lock.
 - `docker compose up --build` can silently keep old containers, and then a new migration does not run. Run `docker compose down` first.
-- Pass the API key to the Anthropic SDK explicitly. Otherwise it looks for other credentials.
+- Pass the API key to the Anthropic SDK explicitly, together with `WithoutEnvironmentDefaults`. Otherwise it looks for other credentials, and with a key it still reads `ANTHROPIC_BASE_URL`, which could send the key to another address.
+- Read an answer of Claude only if it stopped with `end_turn`. A refused or cut off one can look like valid JSON.
+- The output of Claude follows the order of the properties in the schema. A Go map loses it, so the schemas are written as text.
 - Check the current SDK documentation before writing Claude API code. Do not rely on memory.
 
 ## How to work

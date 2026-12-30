@@ -31,6 +31,7 @@ type state struct {
 			Options []struct{ ID string }
 		}
 	}
+	Error    struct{ Code string }
 	Snapshot struct{ ID int64 }
 	Channels []struct {
 		Status  string
@@ -79,9 +80,9 @@ func (s *system) waitForState(id, what string, done func(c state) bool) (c state
 	return c
 }
 
-func (s *system) startAPI(program string) *process {
+func (s *system) startAPI(program string, env ...string) *process {
 	s.t.Helper()
-	p := s.start(program)
+	p := s.start(program, env...)
 	testdb.WaitFor(s.t, "the API to be ready", func() bool {
 		resp, err := http.Get(apiURL + "/readyz")
 		if err != nil {
@@ -95,17 +96,46 @@ func (s *system) startAPI(program string) *process {
 
 type object = map[string]any
 
-// The whole system, with nothing prepared in the database except customers.
-func TestAPIProcess(t *testing.T) {
-	program := filepath.Join(t.TempDir(), "api")
+func buildAPI(t *testing.T) (program string) {
+	t.Helper()
+	program = filepath.Join(t.TempDir(), "api")
 	build := exec.Command("go", "build", "-race", "-buildvcs=false", "-o", program,
 		"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/cmd/api")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the API: %v\n%s", err, output)
 	}
+	return program
+}
+
+// wantLLM checks what the API says about itself.
+func (s *system) wantLLM(want string) {
+	s.t.Helper()
+	resp, err := http.Get(apiURL + "/config")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var config struct{ LLM string }
+	if err := json.NewDecoder(resp.Body).Decode(&config); err != nil || config.LLM != want {
+		s.t.Errorf("the config says %q (%v), want %q", config.LLM, err, want)
+	}
+}
+
+// approve sends exactly what the marketer sees.
+func (s *system) approve(c state) {
+	s.t.Helper()
+	s.call("POST", "/campaigns/"+c.ID+"/approve", object{"version": c.Version, "snapshot_id": c.Snapshot.ID,
+		"acknowledged": []string{"large_audience"}, "rule": c.Rule, "intent": c.Intent, "channels": []string{"sms", "email"},
+		"messages": object{"sms": c.Channels[0].Message, "email": c.Channels[1].Message}})
+}
+
+// The whole system, with nothing prepared in the database except customers.
+func TestAPIProcess(t *testing.T) {
+	program := buildAPI(t)
 	s := newSystem(t, 0)
 	s.exec(`DELETE FROM customers WHERE id > 20`)
-	api := s.startAPI(program)
+	api := s.startAPI(program, "ANTHROPIC_API_KEY=") // as with an empty line in .env
+	s.wantLLM("mock")
 	s.runWorker()
 
 	// From the brief to the review. The mock wants a confirmation of what it understood.
@@ -125,9 +155,7 @@ func TestAPIProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Body.Close()
-	s.call("POST", path+"/approve", object{"version": c.Version, "snapshot_id": c.Snapshot.ID, "acknowledged": []string{"large_audience"},
-		"rule": c.Rule, "intent": c.Intent, "channels": []string{"sms", "email"},
-		"messages": object{"sms": c.Channels[0].Message, "email": c.Channels[1].Message}})
+	s.approve(c)
 	var last state
 	lines := bufio.NewScanner(stream.Body)
 	lines.Buffer(nil, 1<<20)

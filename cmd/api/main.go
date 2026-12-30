@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -58,10 +59,8 @@ func run() error {
 	}
 	defer db.Close()
 
-	if os.Getenv("ANTHROPIC_API_KEY") != "" {
-		slog.Warn("a Claude key is set, but only the mock is built so far")
-	}
-	model := campaign.Model{LLM: llm.Mock{Pause: mockPause}, Provider: campaign.Mock, Name: llm.MockModel}
+	model := chooseModel(os.Getenv("ANTHROPIC_API_KEY"))
+	slog.Info("LLM selected", "llm", model.Provider, "model", model.Name)
 	campaigns := campaign.NewService(db, model, slog.Default())
 	// At a signal, all calls and streams end at once. Otherwise the running streams
 	// would use up the time for the shutdown.
@@ -95,6 +94,15 @@ func run() error {
 	stop()
 	campaigns.Close()
 	return err
+}
+
+// chooseModel is the only place that decides between Claude and the mock, once for
+// the life of the process. An error of Claude therefore cannot end in the mock.
+func chooseModel(key string) campaign.Model {
+	if key = strings.TrimSpace(key); key != "" {
+		return campaign.Model{LLM: llm.NewClaude(key, ""), Provider: campaign.Claude, Name: string(llm.ClaudeModel)}
+	}
+	return campaign.Model{LLM: llm.Mock{Pause: mockPause}, Provider: campaign.Mock, Name: llm.MockModel}
 }
 
 // start ends what the last process has left behind, and tries again until the

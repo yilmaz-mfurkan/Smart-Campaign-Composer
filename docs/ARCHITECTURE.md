@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: partly implemented.** The whole way of a campaign works with the mock LLM and through the API, from the brief to the last message. The Claude client is built and tested against a local server, but `api` does not use it yet. Not built yet: the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). The frontend is built separately and is not merged. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
+> **Status: partly implemented.** The whole way of a campaign works through the API, from the brief to the last message, with the mock LLM and with Claude. Claude was only tested against a local server that imitates it, never against the real API. Not built yet: the live text and the demo tools ([4](#4-llm-pipeline), [11](#11-api-and-live-updates), [13](#13-configuration-and-deployment)). The frontend is built separately and is not merged. This document is updated in the same commit as any change that makes it wrong. Once a section is built, its description must match the code.
 
 This document describes **how** the system works. The reasons, rejected alternatives and trade-offs are in [DECISIONS.md](../DECISIONS.md).
 
@@ -344,7 +344,7 @@ These measures reduce the risk further, but are not guarantees:
 | Test | Runs in | Shows |
 |---|---|---|
 | A scripted LLM returns hostile output for each guarantee, such as SQL in a city name, an `ignore_consent` field, `audience_scope`, an empty rule, or HTML in a message | `make test` | The guarantees hold even when the LLM obeys the attacker |
-| The same with the real client for Claude and a local server that answers like the API | `make test` | The client adds no way around the checks |
+| The same with the real client for Claude and a local server that answers like the API, also for the whole `api` program | `make test` | The client adds no way around the checks |
 | Requests to the LLM are captured and searched for seeded names, phones and emails | `make test` | G5 |
 | Injection briefs, including one through `message_goal`, are run against Claude | [Not done](#17-not-done) | How often the model itself resists. This would be a measurement, not a guarantee |
 
@@ -373,7 +373,7 @@ The marketer can always continue by writing the rule or text manually. A Claude 
 | Present | Claude |
 | Absent | Mock |
 
-The UI always shows which one is active.
+The UI always shows which one is active (`llm` in `GET /config`). The choice is made once, when `api` starts, so an error of Claude cannot end in the mock.
 
 **The Claude client** (`internal/llm/claude.go`):
 
@@ -1130,7 +1130,7 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 |---|---|
 | **Unit** | Rule validation, SQL building, `Retry-After`, character counting, content rules, mock LLM |
 | **Integration** | Claiming, limiter, approval, snapshots and API against real Postgres |
-| **System** | The real `worker` program, stopped, killed and frozen while it sends. The real `api` program, from a brief to the last event of its delivery, and stopped while it writes a text |
+| **System** | The real `worker` program, stopped, killed and frozen while it sends. The real `api` program, from a brief to the last event of its delivery, and stopped while it writes a text. The same way with a key: a proxy inside the test leads the connection to `api.anthropic.com` to a local server, so the program needs no setting for another address |
 | **UI** | One Playwright test of the full flow. Added with the frontend and then part of `make test` |
 
 - Each integration test gets its own database, copied from a template.

@@ -407,11 +407,12 @@ type process struct {
 	err    error // read it only after exited is closed
 }
 
-func (s *system) start(program string) *process {
+func (s *system) start(program string, env ...string) *process {
 	s.t.Helper()
 	p := &process{t: s.t, cmd: exec.Command(program), exited: make(chan struct{})}
 	p.cmd.Env = []string{"DATABASE_URL=" + s.db.Config().ConnString(), "PROVIDER_URL=" + s.providerURL,
 		"GORACE=atexit_sleep_ms=0"} // otherwise the race detector delays the exit by a second
+	p.cmd.Env = append(p.cmd.Env, env...)
 	p.cmd.Stdout, p.cmd.Stderr = &p.output, &p.output
 	if err := p.cmd.Start(); err != nil {
 		s.t.Fatal(err)
