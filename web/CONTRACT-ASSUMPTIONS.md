@@ -4,7 +4,7 @@ The API is described in `api/openapi.yaml`, and `src/api/contract.ts` is generat
 
 | Assumption | Used for |
 |---|---|
-| The browser calls `/api/...`, and the proxy removes `/api` | A page and an API resource are both `/campaigns/{id}`. The dev server does this, and nginx has to do the same |
+| The browser calls `/api/...`, and the proxy removes `/api` | A page and an API resource are both `/campaigns/{id}`. `nginx.conf` does this |
 | An unknown code, status or condition can appear at any time | Each gets a general text. Two codes are made by the frontend and never come from the API: `server_unreachable` and `stream_lost` |
 | A `409` that contains a campaign which already has the change means that the change was saved | An edit that is sent again after a lost answer. `src/logic/conflict.ts` compares conditions without their order, and the message goal in NFC with single spaces, because the server stores them like that |
 | A snapshot that gets too old does not cause an event | The notice "Count again" then appears with the answer to the approval, and not before |
