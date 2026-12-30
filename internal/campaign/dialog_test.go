@@ -118,8 +118,15 @@ func submit(id, answers string) string {
 	return `{"clarification_id":"` + id + `","answers":[` + answers + `]}`
 }
 
-func submitRule(id, answers, conditions string) string {
-	return `{"clarification_id":"` + id + `","answers":[` + answers + `],"conditions":` + conditions + `}`
+// segmentOf is a rule as the editor sends it.
+func segmentOf(conditions string) string {
+	return `{"scope":"SEGMENT","conditions":` + conditions + `}`
+}
+
+const everyone = `{"scope":"ALL_CUSTOMERS","conditions":[]}`
+
+func submitRule(id, answers, rule string) string {
+	return `{"clarification_id":"` + id + `","answers":[` + answers + `],"rule":` + rule + `}`
 }
 
 const (
@@ -189,7 +196,6 @@ func TestOfferAnswers(t *testing.T) {
 	for answer, want := range map[string]int{
 		offerNone: 0,
 		`{"question":"offer","option":"flat_50"}`: 50,
-		`{"question":"offer","percent":20}`:       20,
 	} {
 		c := newConversation(t)
 		r := c.answer(submit("round-1", q1a+","+q2a+","+answer+","+without))
@@ -218,22 +224,20 @@ func TestOfferAnswers(t *testing.T) {
 func TestInvalidAnswers(t *testing.T) {
 	rest := "," + q2a + "," + offerNone + "," + without
 	for name, tt := range map[string]struct{ data, want string }{
-		"not JSON":                {`x`, "invalid_json in answers"},
-		"unknown field":           {`{"clarification_id":"round-1","answers":[],"scope":"ALL_CUSTOMERS"}`, "invalid_json in answers"},
-		"nothing":                 {submit("round-1", ``), "missing_value in q1, missing_value in q2, missing_value in offer, missing_value in unsupported"},
-		"one is missing":          {submit("round-1", q1a+","+q2a+","+without), "missing_value in offer"},
-		"unknown question":        {submit("round-1", q1a+rest+`,{"question":"q9","option":"a"}`), "unknown_value in question"},
-		"unknown option":          {submit("round-1", `{"question":"q1","option":"z"}`+rest), "unknown_value in q1"},
-		"option of the backend":   {submit("round-1", `{"question":"q1","option":"all"}`+rest), "unknown_value in q1"},
-		"twice":                   {submit("round-1", q1a+","+q1b+rest), "duplicate_answer in q1"},
-		"empty answer":            {submit("round-1", `{"question":"q1"}`+rest), "missing_value in q1"},
-		"option and text":         {submit("round-1", `{"question":"q1","option":"a","text":"x"}`+rest), "not_allowed in q1"},
-		"blank text":              {submit("round-1", `{"question":"q1","text":" "}`+rest), "missing_value in q1"},
-		"text too long":           {submit("round-1", `{"question":"q1","text":"`+strings.Repeat("ş", 501)+`"}`+rest), "too_long in q1"},
-		"control character":       {submit("round-1", `{"question":"q1","text":"a\u0000"}`+rest), "control_character in q1"},
-		"percent for an audience": {submit("round-1", `{"question":"q1","percent":10}`+rest), "not_allowed in q1"},
-		"zero percent":            {submit("round-1", q1a+","+q2a+`,{"question":"offer","percent":0},`+without), "out_of_range in offer"},
-		"more than everything":    {submit("round-1", q1a+","+q2a+`,{"question":"offer","percent":101},`+without), "out_of_range in offer"},
+		"not JSON":              {`x`, "invalid_json in answers"},
+		"unknown field":         {`{"clarification_id":"round-1","answers":[],"scope":"ALL_CUSTOMERS"}`, "invalid_json in answers"},
+		"nothing":               {submit("round-1", ``), "missing_value in q1, missing_value in q2, missing_value in offer, missing_value in unsupported"},
+		"one is missing":        {submit("round-1", q1a+","+q2a+","+without), "missing_value in offer"},
+		"unknown question":      {submit("round-1", q1a+rest+`,{"question":"q9","option":"a"}`), "unknown_value in question"},
+		"unknown option":        {submit("round-1", `{"question":"q1","option":"z"}`+rest), "unknown_value in q1"},
+		"option of the backend": {submit("round-1", `{"question":"q1","option":"all"}`+rest), "unknown_value in q1"},
+		"twice":                 {submit("round-1", q1a+","+q1b+rest), "duplicate_answer in q1"},
+		"empty answer":          {submit("round-1", `{"question":"q1"}`+rest), "missing_value in q1"},
+		"option and text":       {submit("round-1", `{"question":"q1","option":"a","text":"x"}`+rest), "not_allowed in q1"},
+		"own percentage":        {submit("round-1", q1a+","+q2a+`,{"question":"offer","percent":20},`+without), "invalid_json in answers"},
+		"blank text":            {submit("round-1", `{"question":"q1","text":" "}`+rest), "missing_value in q1"},
+		"text too long":         {submit("round-1", `{"question":"q1","text":"`+strings.Repeat("ş", 501)+`"}`+rest), "too_long in q1"},
+		"control character":     {submit("round-1", `{"question":"q1","text":"a\u0000"}`+rest), "control_character in q1"},
 	} {
 		c := newConversation(t)
 		r, err := c.try(tt.data)
@@ -249,28 +253,46 @@ func TestInvalidAnswers(t *testing.T) {
 func TestManualRule(t *testing.T) {
 	const ankara = `[{"type":"city","in":["Ankara"]}]`
 	c := newConversation(t)
-	r := c.answer(submitRule("round-1", offerNone+","+without, ankara))
+	r := c.answer(submitRule("round-1", offerNone+","+without, segmentOf(ankara)))
 	c.wantRule(r, segment.Segment, ankara)
 	if len(r.Assumptions) != 0 {
 		t.Errorf("a rule of the marketer has assumptions: %+v", r.Assumptions)
 	}
 
-	for name, tt := range map[string]struct{ answers, conditions, want string }{
-		"offer is still open":       {without, ankara, "missing_value in offer"},
-		"criteria are still open":   {offerNone, ankara, "missing_value in unsupported"},
-		"with an answer to q1":      {q1a + "," + offerNone + "," + without, ankara, "not_allowed in q1"},
-		"empty rule":                {offerNone + "," + without, `[]`, "empty_rule in conditions"},
-		"null":                      {offerNone + "," + without, `null`, "empty_rule in conditions"},
-		"empty rule, nothing else":  {``, `[]`, "missing_value in offer, missing_value in unsupported, empty_rule in conditions"},
-		"all customers as a scope":  {offerNone + "," + without, `{"scope":"ALL_CUSTOMERS","conditions":[]}`, "invalid_json in conditions"},
-		"invalid condition":         {offerNone + "," + without, `[{"type":"city","in":["Paris"]}]`, "unknown_city in conditions[0].in[0]"},
-		"condition without a limit": {offerNone + "," + without, `[{"type":"total_spent","min":0}]`, "missing_value in conditions[0].min"},
+	// Every customer is possible, but only if the marketer says so.
+	c = newConversation(t)
+	c.wantRule(c.answer(submitRule("round-1", offerNone+","+without, everyone)), segment.AllCustomers, `[]`)
+
+	rest := offerNone + "," + without
+	for name, tt := range map[string]struct{ answers, rule, want string }{
+		"offer is still open":       {without, segmentOf(ankara), "missing_value in offer"},
+		"criteria are still open":   {offerNone, segmentOf(ankara), "missing_value in unsupported"},
+		"everyone, offer is open":   {without, everyone, "missing_value in offer"},
+		"with an answer to q1":      {q1a + "," + rest, segmentOf(ankara), "not_allowed in q1"},
+		"empty rule":                {rest, segmentOf(`[]`), "empty_rule in conditions"},
+		"empty rule, nothing else":  {``, segmentOf(`[]`), "missing_value in offer, missing_value in unsupported, empty_rule in conditions"},
+		"no scope":                  {rest, `{"conditions":[]}`, "invalid_scope in audience_scope"},
+		"no scope, with conditions": {rest, `{"conditions":` + ankara + `}`, "invalid_scope in audience_scope"},
+		"everyone with conditions":  {rest, `{"scope":"ALL_CUSTOMERS","conditions":` + ankara + `}`, "not_allowed in conditions"},
+		"only conditions":           {rest, ankara, "invalid_json in rule"},
+		"null":                      {rest, `null`, "invalid_scope in audience_scope"},
+		"nothing in it":             {rest, `{}`, "invalid_scope in audience_scope"},
+		"invalid condition":         {rest, segmentOf(`[{"type":"city","in":["Paris"]}]`), "unknown_city in conditions[0].in[0]"},
 	} {
 		c := newConversation(t)
-		if r, err := c.try(submitRule("round-1", tt.answers, tt.conditions)); err == nil || err.Error() != "invalid answers: "+tt.want {
+		if r, err := c.try(submitRule("round-1", tt.answers, tt.rule)); err == nil || err.Error() != "invalid answers: "+tt.want {
 			t.Errorf("%s:\ngot  %v, %+v\nwant invalid answers: %s", name, err, r, tt.want)
 		}
 	}
+}
+
+// The marketer saw the conditions and replaced them with everyone. Unlike the
+// answer to "there are no conditions", this must survive another analysis.
+func TestManualRuleForEveryoneStays(t *testing.T) {
+	c := newConversation(t)
+	c.answer(submitRule("round-1", `{"question":"offer","text":"%20 olsun"},`+without, everyone))
+	r := c.receive("round-2", output(istanbul, `{"type":"percent","value":20,"evidence":"%20"}`, women), false)
+	c.wantRule(r, segment.AllCustomers, `[]`)
 }
 
 func TestOnlyTheMarketerSelectsAllCustomers(t *testing.T) {
@@ -292,8 +314,8 @@ func TestOnlyTheMarketerSelectsAllCustomers(t *testing.T) {
 	for name, submission := range map[string]string{
 		"without the unsupported criteria": submit("x", all),
 		"no answer":                        submit("x", without),
-		"empty rule":                       submitRule("x", without, `[]`),
-		"both":                             submitRule("x", all+","+without, `[]`),
+		"empty rule":                       submitRule("x", without, segmentOf(`[]`)),
+		"both":                             submitRule("x", all+","+without, everyone),
 	} {
 		c := start()
 		if r, err := c.try(submission); err == nil || r != nil {
@@ -341,16 +363,16 @@ func TestAnswersOfAnEarlierRoundAreRejected(t *testing.T) {
 func TestDecisionsSurviveAnotherAnalysis(t *testing.T) {
 	// The offer and the unsupported criteria were settled together with an own text.
 	c := newConversation(t)
-	c.answer(submit("round-1", q1a+","+q2text+`,{"question":"offer","percent":20},`+without))
+	c.answer(submit("round-1", q1a+","+q2text+`,{"question":"offer","option":"flat_50"},`+without))
 	r := c.receive("round-2", output(`[{"type":"city","in":["İstanbul"]},{"type":"total_spent","min":2000}]`, unclearOffer, women), false)
 	c.wantRule(r, segment.Segment, `[{"type":"city","in":["İstanbul"]},{"type":"total_spent","min":2000}]`)
-	if r.Intent.OfferPercent != 20 || len(r.Assumptions) != 0 {
+	if r.Intent.OfferPercent != 50 || len(r.Assumptions) != 0 {
 		t.Errorf("got %+v", r)
 	}
 
 	// So was the rule.
 	c = newConversation(t)
-	c.answer(submitRule("round-1", `{"question":"offer","text":"yüzde on olsun"},`+without, `[{"type":"city","in":["Ankara"]}]`))
+	c.answer(submitRule("round-1", `{"question":"offer","text":"yüzde on olsun"},`+without, segmentOf(`[{"type":"city","in":["Ankara"]}]`)))
 	c.receive("round-2", output(istanbul, unclearOffer, women, cartQuestion), true)
 	c.wantQuestions("offer")
 	c.wantRule(c.answer(submit("round-2", offerNone)), segment.Segment, `[{"type":"city","in":["Ankara"]}]`)
@@ -394,7 +416,7 @@ func TestLastRoundTakesNoOwnText(t *testing.T) {
 	if _, err := c.try(submit("round-3", text)); err == nil || err.Error() != "invalid answers: last_round in q1" {
 		t.Errorf("fourth analysis: got error %v", err)
 	}
-	if r := c.answer(submitRule("round-3", ``, istanbul)); r == nil {
+	if r := c.answer(submitRule("round-3", ``, segmentOf(istanbul))); r == nil {
 		t.Error("the marketer must still be able to write the rule")
 	}
 }
@@ -409,7 +431,7 @@ func TestHistoryIsKept(t *testing.T) {
 		t.Errorf("got first round %+v", first)
 	}
 	c.receive("round-2", output(istanbul, noOffer, `[]`, cartQuestion), false)
-	c.answer(submitRule("round-2", ``, `[{"type":"city","in":["Ankara"]}]`))
+	c.answer(submitRule("round-2", ``, segmentOf(`[{"type":"city","in":["Ankara"]}]`)))
 	if len(c.History) != 2 || !reflect.DeepEqual(c.History[0], first) {
 		t.Errorf("the first round changed: %+v", c.History)
 	}

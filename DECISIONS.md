@@ -236,7 +236,7 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 
 The words around the quote count as well. Otherwise the LLM could quote only "%50" from "%50'ye varan", and customers would be promised a flat 50%.
 
-**An unclear offer has its own type.** At first the LLM could only return a percentage or none, so for "yüzde elliye varan" it had to choose between a flat 50% and no offer. It now returns `unclear` with the possible values. The marketer chooses one, enters another or leaves the offer out, and nothing is preselected.
+**An unclear offer has its own type.** At first the LLM could only return a percentage or none, so for "yüzde elliye varan" it had to choose between a flat 50% and no offer. It now returns `unclear` with the possible values. The marketer chooses one or leaves the offer out, and nothing is preselected. We removed a separate field for another percentage: an own text and the review cover it.
 
 **The label of a clicked option is no evidence.** The LLM wrote it, so it could prove an offer to itself.
 

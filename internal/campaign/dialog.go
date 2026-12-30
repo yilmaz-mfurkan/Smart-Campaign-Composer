@@ -33,9 +33,12 @@ type Round struct {
 
 // Decisions are answers of the marketer that a later analysis cannot change.
 type Decisions struct {
-	Rule         jsontext.Value `json:"rule,omitzero"` // as Rule.JSON writes it
-	OfferPercent *int           `json:"offer_percent,omitzero"`
-	Unsupported  []string       `json:"unsupported,omitzero"` // continue without these
+	Rule jsontext.Value `json:"rule,omitzero"` // from the editor, as Rule.JSON writes it
+	// EveryCustomer is the answer to "there are no conditions". Unlike a rule from
+	// the editor, it no longer fits once there are some.
+	EveryCustomer bool     `json:"every_customer,omitzero"`
+	OfferPercent  *int     `json:"offer_percent,omitzero"` // 0: no offer
+	Unsupported   []string `json:"unsupported,omitzero"`   // continue without these
 }
 
 // Clarification is what was understood of a brief and what is still open.
@@ -106,17 +109,16 @@ const (
 type Submission struct {
 	ClarificationID string   `json:"clarification_id"`
 	Answers         []Answer `json:"answers"`
-	// Conditions is a complete rule from the editor. It replaces the answers to the
-	// questions about the audience, and only those.
-	Conditions jsontext.Value `json:"conditions,omitzero"`
+	// Rule is a complete rule from the editor, with its scope. It replaces the
+	// answers to the questions about the audience, and only those.
+	Rule jsontext.Value `json:"rule,omitzero"`
 }
 
-// Answer is an option, an own text or, for the offer, an own percentage.
+// Answer is an option or an own text.
 type Answer struct {
 	Question string `json:"question"`
 	Option   string `json:"option,omitzero"`
 	Text     string `json:"text,omitzero"`
-	Percent  *int   `json:"percent,omitzero"`
 }
 
 // Resolution is the result of a dialog without open questions.
@@ -178,10 +180,11 @@ func (d *Dialog) Receive(brief, analysisID string, a llm.Analysis, confirm bool)
 		ID: analysisID, Round: len(d.History) + 1,
 		Conditions: a.Conditions, Channels: a.Channels, Intent: intent, Offer: a.Offer,
 	}
-	if err := d.dropAllCustomers(a); err != nil {
-		return nil, fmt.Errorf("receive analysis: %w", err)
+	// Keeping this would ignore the conditions the marketer wrote in the meantime.
+	if len(a.Questions) > 0 || !isEmptyList(a.Conditions) {
+		d.Decisions.EveryCustomer = false
 	}
-	if d.Decisions.Rule == nil {
+	if d.Decisions.Rule == nil && !d.Decisions.EveryCustomer {
 		c.Questions = audienceQuestions(brief, d.typed(), a, confirm)
 	}
 	if d.Decisions.OfferPercent == nil && (a.Offer.Status == llm.OfferUnclear || a.Offer.Status == llm.OfferUnproven) {
@@ -199,27 +202,6 @@ func (d *Dialog) Receive(brief, analysisID string, a llm.Analysis, confirm bool)
 	}
 	d.Current = nil
 	return d.resolve(brief, c, nil)
-}
-
-// dropAllCustomers forgets the decision for all customers if the new analysis has
-// conditions. It answered "there are none", so it no longer fits, and keeping it
-// would ignore what the marketer wrote in the meantime.
-func (d *Dialog) dropAllCustomers(a llm.Analysis) error {
-	if d.Decisions.Rule == nil || len(a.Questions) == 0 && isEmptyList(a.Conditions) {
-		return nil
-	}
-	decided, err := segment.ParseJSON(d.Decisions.Rule)
-	if err != nil {
-		return err
-	}
-	everyone, err := segment.Parse(segment.AllCustomers, nil)
-	if err != nil {
-		return err
-	}
-	if decided.Equal(everyone) {
-		d.Decisions.Rule = nil
-	}
-	return nil
 }
 
 // isEmptyList is only for conditions that were validated before.
@@ -289,9 +271,10 @@ func (d *Dialog) Answer(brief string, s Submission, at time.Time) (*Resolution, 
 	next := Dialog{History: slices.Clone(d.History), Decisions: d.Decisions}
 	next.History = append(next.History, Round{Clarification: c, Submission: s, AnsweredAt: at})
 
-	if s.Conditions != nil {
-		// ParseSegment and not Parse: an empty rule is an error here.
-		rule, err := segment.ParseSegment(s.Conditions)
+	if s.Rule != nil {
+		// Checked like every rule of a marketer: an empty one is an error, and every
+		// customer needs the scope that says so.
+		rule, err := segment.ParseJSON(s.Rule)
 		var problems segment.InvalidRule
 		if errors.As(err, &problems) {
 			for _, p := range problems {
@@ -314,20 +297,12 @@ func (d *Dialog) Answer(brief string, s Submission, at time.Time) (*Resolution, 
 		case !answered: // replaced by the rule of the marketer
 		case a.Text != "":
 			needsAnalysis = true
-		case a.Percent != nil:
-			next.Decisions.OfferPercent = a.Percent
 		case option.Code == FlatDiscount, option.Code == NoOffer:
 			next.Decisions.OfferPercent = &option.Percent
 		case option.Code == ContinueWith:
 			next.Decisions.Unsupported = append(slices.Clone(next.Decisions.Unsupported), q.Criteria...)
 		case option.Code == EveryCustomer:
-			everyone, err := segment.Parse(segment.AllCustomers, nil)
-			if err != nil {
-				return nil, fmt.Errorf("answer: %w", err)
-			}
-			if next.Decisions.Rule, err = everyone.JSON(); err != nil {
-				return nil, fmt.Errorf("answer: %w", err)
-			}
+			next.Decisions.EveryCustomer = true
 		}
 	}
 	var r *Resolution
@@ -369,21 +344,11 @@ func (c Clarification) check(s Submission) (answers map[string]Answer, invalid I
 		}
 		answers[q.ID] = a
 
-		given := 0
-		for _, has := range []bool{a.Option != "", a.Text != "", a.Percent != nil} {
-			if has {
-				given++
-			}
-		}
 		switch {
-		case given == 0:
+		case a.Option == "" && a.Text == "":
 			report("missing_value", q.ID, nil)
-		case given > 1, s.Conditions != nil && q.Kind == AboutAudience, a.Percent != nil && q.Kind != AboutOffer:
+		case a.Option != "" && a.Text != "", s.Rule != nil && q.Kind == AboutAudience:
 			report("not_allowed", q.ID, nil)
-		case a.Percent != nil:
-			if *a.Percent < 1 || *a.Percent > 100 {
-				report("out_of_range", q.ID, map[string]any{"min": 1, "max": 100})
-			}
 		case a.Option != "":
 			if q.option(a.Option).ID == "" {
 				report("unknown_value", q.ID, nil)
@@ -399,7 +364,7 @@ func (c Clarification) check(s Submission) (answers map[string]Answer, invalid I
 		}
 	}
 	for _, q := range c.Questions {
-		if _, ok := answers[q.ID]; !ok && (s.Conditions == nil || q.Kind != AboutAudience) {
+		if _, ok := answers[q.ID]; !ok && (s.Rule == nil || q.Kind != AboutAudience) {
 			report("missing_value", q.ID, nil)
 		}
 	}
@@ -419,12 +384,17 @@ func (d Dialog) resolve(brief string, c Clarification, answers map[string]Answer
 		r.Evidence = &Evidence{Quote: c.Offer.Quote, Source: c.Offer.Source}
 	}
 
-	if d.Decisions.Rule != nil {
-		// Our own data, written by Answer. The marketer chose it, so it contains no
-		// assumptions.
-		if r.Rule, err = segment.ParseJSON(d.Decisions.Rule); err != nil {
-			return nil, fmt.Errorf("resolve: %w", err)
-		}
+	// The marketer decided these two, so they contain no assumptions.
+	switch {
+	case d.Decisions.Rule != nil:
+		r.Rule, err = segment.ParseJSON(d.Decisions.Rule)
+	case d.Decisions.EveryCustomer:
+		r.Rule, err = segment.Parse(segment.AllCustomers, nil)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve: %w", err)
+	}
+	if d.Decisions.Rule != nil || d.Decisions.EveryCustomer {
 		return r, nil
 	}
 	parts := [][]byte{c.Conditions}

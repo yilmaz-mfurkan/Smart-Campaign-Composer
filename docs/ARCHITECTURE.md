@@ -221,7 +221,7 @@ Input is the brief (at most 2,000 characters) and any earlier answers. For "Anno
 | `q1` to `q3` | `audience` | The LLM found something unclear about the audience | `a`, `b`, `c` |
 | `audience` | `audience` | There are no conditions and no questions about them | `all`: every customer |
 | `confirm` | `audience` | The mock LLM analyzed a brief that is not an example | `yes` |
-| `offer` | `offer` | The offer is unclear or not proven | `flat_50` for each possible value, `none`, or an own `percent` |
+| `offer` | `offer` | The offer is unclear or not proven | `flat_50` for each possible value, or `none` |
 | `unsupported` | `unsupported` | The brief contains criteria we cannot select by | `continue` without them |
 
 Only questions of the LLM can have a recommendation. The backend questions never have one, because one careless click could promise too much or reach too many people. They carry a `code`, and the UI has their text.
@@ -233,7 +233,7 @@ The answers to one round:
   "clarification_id": "0197f0c2-…",
   "answers": [
     { "question": "q1", "option": "a" },
-    { "question": "offer", "percent": 20 },
+    { "question": "offer", "option": "none" },
     { "question": "unsupported", "option": "continue" }
   ]
 }
@@ -241,9 +241,10 @@ The answers to one round:
 
 - **Every question needs one answer.** One missing or invalid answer rejects all of them, and nothing changes.
 - **`clarification_id` is the ID of the analysis.** Answers to an earlier round are rejected, also if the new questions have the same IDs. A round number would not be enough, because a repeated analysis has the same one.
-- **An own `text`** (at most 500 characters) is possible for every question and starts another analysis. There are at most three rounds. In the last one, only options, a percentage or a manual rule are accepted.
-- **`conditions`** is a complete rule from the editor. It replaces the questions of the kind `audience` and nothing else, so the offer and the unsupported criteria still need their own answers. An empty rule is rejected. Only the option `all` selects every customer.
-- **Decisions stay.** A percentage, a manual rule and accepted criteria are not asked again after another analysis, and the LLM cannot change them. New unsupported criteria are asked about. "Every customer" is dropped if the next analysis finds conditions, because it answered "there are none".
+- **An own `text`** (at most 500 characters) is possible for every question and starts another analysis. There are at most three rounds. In the last one, only options and a manual rule are accepted. Another percentage is an own text, or an edit during the review.
+- **`rule`** is a complete rule from the editor, such as `{ "scope": "SEGMENT", "conditions": [...] }`. It is checked like every rule of a marketer. It replaces the questions of the kind `audience` and nothing else, so the offer and the unsupported criteria still need their own answers.
+- **An empty rule never means every customer.** That takes the scope `ALL_CUSTOMERS` in a rule from the editor, or the option `all`. A missing scope is an error.
+- **Decisions stay.** A chosen offer, a manual rule and accepted criteria are not asked again after another analysis, and the LLM cannot change them. New unsupported criteria are asked about. Only the option `all` is dropped if the next analysis finds conditions, because it answered "there are none".
 - **The history keeps every round** as it was asked and answered. Later changes of the rule or the offer do not touch it.
 
 **Recipient counts** depend on all answers together. `Combinations` returns the rule for each combination, at most 27, so the UI can show the right number for every selection. Counting them is planned.
@@ -1094,7 +1095,7 @@ Scenarios about approval, content and the LLM are added together with those part
 | Invalid JSON or invented offer | Rejected, and approval stays blocked |
 | Two options that are valid alone but not together | The analysis is rejected before the marketer sees it |
 | Answers to an earlier round, or to an analysis that was repeated | Rejected, and nothing changes |
-| Empty rule from the editor, alone or together with the option for all customers | Rejected |
+| Empty rule or rule without a scope from the editor | Rejected. It never becomes "every customer" |
 | Manual rule while the offer or unsupported criteria are open | Rejected until they are answered |
 | Generated JSON is cut at any byte, also inside a letter or an escape | The streamed pieces add up to the stored text |
 | Hostile LLM output | Guarantees G1 to G6 hold (see [Prompt injection](#prompt-injection)) |
