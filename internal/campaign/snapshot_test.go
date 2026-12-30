@@ -101,6 +101,9 @@ func ankara(t *testing.T) segment.Rule {
 
 func TestCreateSnapshot(t *testing.T) {
 	c := newTestCampaign(t)
+	// Signed up after the reference time, so the audience does not know them. Counting
+	// them would make the share smaller and could hide the large audience warning.
+	c.exec(insertCustomers, 11, 12, reference.Add(time.Second))
 	want := Audience{Customers: 10, Matched: 6, SMS: 3, Email: 3}
 
 	s := c.mustCreate(ankara(t))
