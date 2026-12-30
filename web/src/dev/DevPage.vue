@@ -19,7 +19,7 @@ const groups = computed(() => Object.groupBy(Object.entries(states), ([, s]) => 
 const list = computed(() => ({ kind: 'ready' as const, items: key.value === 'brief' ? [] : campaignList(current.value.campaign) }))
 
 const brief = ref('')
-const answer = ref<'accepts' | 'unreachable' | 'invalid'>('accepts')
+const answer = ref<'accepts' | 'unreachable' | 'invalid' | 'conflict'>('accepts')
 const sent = ref('')
 watch(key, () => (sent.value = ''))
 
@@ -29,6 +29,7 @@ const act: Act = async (action) => {
   await pause()
   if (answer.value === 'unreachable') throw new ApiError(0, { code: 'server_unreachable' })
   if (answer.value === 'invalid') throw new ApiError(422, { code: 'invalid_input' }, undefined, sampleProblems(action))
+  if (answer.value === 'conflict') throw new ApiError(409, { code: 'version_conflict' }, current.value.campaign)
 }
 function reuse(text: string) {
   brief.value = text
@@ -38,7 +39,7 @@ function reuse(text: string) {
 
 <template>
   <AppShell :list :current="current.campaign?.id" :llm="config.llm" :link="() => `/dev/${key}`">
-    <CampaignView v-if="current.campaign" :key="key" :campaign="current.campaign" :act @reuse="reuse" />
+    <CampaignView v-if="current.campaign" :key="key" :campaign="current.campaign" :act :interrupted="current.interrupted" @reuse="reuse" />
     <BriefScreen v-else v-model="brief" :examples="key === 'brief' ? config.examples : []" :busy="false" :error="null" @submit="sent = brief" />
   </AppShell>
   <aside class="dev">
@@ -53,6 +54,7 @@ function reuse(text: string) {
         <option value="accepts">Server accepts, and nothing changes here</option>
         <option value="unreachable">Server can’t be reached</option>
         <option value="invalid">Server finds invalid values</option>
+        <option value="conflict">Somebody else changed the campaign</option>
       </select>
       <pre v-if="sent">{{ sent }}</pre>
     </details>

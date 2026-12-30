@@ -139,11 +139,14 @@ const everyone = {
 
 const counts = (sent: number, unknown: number, failed: number, skipped: number, sending: number, pending: number): ChannelDelivery['counts'] =>
   ({ sent, unknown, failed, skipped, sending, pending })
+const inMinutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString()
 const sent = (status: 'sending' | 'completed', delivery: ChannelDelivery[], more: Partial<Campaign> = {}) =>
   reviewCampaign({ status, version: 6, approved_at: today(14, 8), delivery, ...more })
 
 export interface DevState {
   group: string
+  /** No live updates at the moment. */
+  interrupted?: boolean
   name: string
   campaign?: Campaign
 }
@@ -261,6 +264,7 @@ export const states: Record<string, DevState> = {
     campaign: reviewCampaign({ channels: [channel('sms', { body: SMS }, 168, { selected: false }), channel('email', null, 181, { selected: false })], lengths: [], blockers: [{ code: 'no_channel_selected', field: 'channels' }] }),
   },
   'review-expired': { group: 'Review', name: 'Count too old', campaign: reviewCampaign({ blockers: [{ code: 'snapshot_expired', field: 'audience' }] }) },
+  'review-counted': { group: 'Review', name: 'Counted again', campaign: reviewCampaign({ snapshot: { ...reviewCampaign().snapshot!, change: { added: 12, removed: 8 } } }) },
   'review-nobody': {
     group: 'Review', name: 'Nobody matches',
     campaign: reviewCampaign({
@@ -275,6 +279,8 @@ export const states: Record<string, DevState> = {
   },
 
   sending: { group: 'Delivery', name: 'Sending', campaign: sent('sending', [{ channel: 'sms', paused_until: null, counts: counts(82, 1, 1, 2, 6, 76) }, { channel: 'email', paused_until: null, counts: counts(124, 0, 0, 0, 9, 48) }]) },
+  'sending-paused': { group: 'Delivery', name: 'Both channels paused', campaign: sent('sending', [{ channel: 'sms', paused_until: inMinutes(5), counts: counts(82, 1, 1, 2, 0, 82) }, { channel: 'email', paused_until: inMinutes(0.5), counts: counts(124, 0, 0, 0, 0, 57) }]) },
+  'sending-interrupted': { group: 'Delivery', name: 'Live updates interrupted', interrupted: true, campaign: sent('sending', [{ channel: 'sms', paused_until: null, counts: counts(82, 1, 1, 2, 6, 76) }]) },
   finished: { group: 'Delivery', name: 'Finished, some not confirmed', campaign: sent('completed', [{ channel: 'sms', paused_until: null, counts: counts(159, 4, 3, 2, 0, 0) }, { channel: 'email', paused_until: null, counts: counts(180, 1, 0, 0, 0, 0) }]) },
   'finished-all': { group: 'Delivery', name: 'Finished, all accepted, one channel', campaign: sent('completed', [{ channel: 'sms', paused_until: null, counts: counts(168, 0, 0, 0, 0, 0) }], { channels: [channel('sms', { body: SMS }, 168), channel('email', EMAIL, 181, { selected: false })] }) },
 }

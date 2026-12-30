@@ -1,11 +1,12 @@
 // Renders the screens to HTML, which needs no browser and no extra package.
-import { createSSRApp, h, ref } from 'vue'
+import { createSSRApp, h, ref, type VNode } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { expect, test, vi } from 'vitest'
 import type { Campaign } from '../api/types'
 import { RAIL } from '../components/shell'
 import { reviewCampaign, states } from '../dev/fixtures'
 import AnalysisScreen from './AnalysisScreen.vue'
+import CampaignView from './CampaignView.vue'
 import DeliveryScreen from './DeliveryScreen.vue'
 import QuestionsScreen from './QuestionsScreen.vue'
 import ReviewScreen from './ReviewScreen.vue'
@@ -18,10 +19,13 @@ async function render(campaign: Campaign): Promise<string> {
     : status === 'review' ? h(ReviewScreen, { campaign, act })
     : status === 'sending' || status === 'completed' ? h(DeliveryScreen, { campaign })
     : h(AnalysisScreen, { campaign, act })
+  return toHtml(view)
+}
+function toHtml(view: VNode): Promise<string> {
   // The shell provides this in the application.
   const app = createSSRApp({ render: () => view }).provide(RAIL, { collapsed: ref(false), open: () => {} })
   // Vue separates neighbouring texts with comments.
-  return (await renderToString(app)).replace(/<!--.*?-->/g, '')
+  return renderToString(app).then((html) => html.replace(/<!--.*?-->/g, ''))
 }
 const state = (name: string) => structuredClone(states[name]!.campaign!)
 const inputs = (html: string) => html.match(/<input[^>]*type="(?:radio|checkbox)"[^>]*>/g) ?? []
@@ -111,4 +115,20 @@ test('a campaign set up by hand has no answers and no text', async () => {
   const html = await render(state('review-manual'))
   expect(html).toContain('Where does this offer come from?')
   expect(html).not.toContain('Please check')
+})
+
+test('without live updates, the last state stays and the page says how old it is', async () => {
+  vi.stubGlobal('document', { title: '' })
+  vi.stubGlobal('window', { scrollTo: () => {} })
+  const page = (interrupted: boolean) => toHtml(h(CampaignView, { campaign: state('sending-interrupted'), act, interrupted }))
+  const html = await page(true)
+  expect(html).toContain('Live updates are interrupted')
+  expect(html).toContain('Sending continues.')
+  expect(html).toContain('of 168')
+  expect(await page(false)).not.toContain('interrupted')
+  vi.unstubAllGlobals()
+})
+test('counting again shows the difference, and nothing without one', async () => {
+  expect(await render(state('review-counted'))).toContain('12 added, 8 removed')
+  expect(await render(state('review'))).not.toMatch(/added,|No change/)
 })
