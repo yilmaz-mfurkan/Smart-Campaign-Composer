@@ -264,6 +264,7 @@ The answers to one round:
 - **It works in the last round.** The question has two options with their own conditions, so no LLM call is needed. A manual rule is possible as well.
 - **An own text decides nothing yet.** What was settled stays until an option or a manual rule replaces it. If the next analysis understood the text, the marketer confirms the change with one click.
 - **A manual rule** replaces everything that was settled.
+- **Conditions are compared by meaning** (`segment.SameConditions`) and not as text, because `jsonb` changes the order of fields and the spaces.
 - What the marketer typed is not checked in this way. If the LLM ignores an own text, only the marketer can notice it, in the review.
 
 **Recipient counts** depend on all answers together. `Combinations` returns the rule for each combination, so the UI can show the right number for every selection. There are at most 54: three questions with three options, times two for `changed`. That is why all changes are one question. One count takes about 7 ms with the 5,000 demo customers. A combination without any condition is left out, and choosing it is an error. Counting them is planned.
@@ -1128,6 +1129,7 @@ Scenarios about approval, content and the LLM are added together with those part
 | Answers to an earlier round, or to an analysis that was repeated | Rejected, and nothing changes |
 | Empty rule or rule without a scope from the editor | Rejected. It never becomes "every customer" |
 | A later analysis forgets a selected or certain condition, changes it or returns the rejected one, also in the last round | The selection stays, or the marketer decides. No additional LLM call |
+| The dialog, rule and intent were stored as `jsonb` and are loaded again | The same conditions are no conflict, and the content is not stale |
 | Manual rule while the offer or unsupported criteria are open | Rejected until they are answered |
 | Generated JSON is cut at any byte, also inside a letter or an escape | The streamed pieces add up to the stored text |
 | Hostile LLM output | Guarantees G1 to G6 hold (see [Prompt injection](#prompt-injection)) |

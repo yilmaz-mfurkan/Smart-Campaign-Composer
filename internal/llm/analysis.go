@@ -345,7 +345,6 @@ func (p *problems) questions(list []questionJSON, in AnalysisInput, base jsontex
 			p.add("out_of_range", field+".options", map[string]any{"min": minOptions, "max": maxOptions})
 			allOK = false
 		}
-		var seen []segment.Rule
 		for j, o := range q.Options {
 			field := fmt.Sprintf("%s.options[%d]", field, j)
 			p.text(o.Label, field+".label", true)
@@ -359,12 +358,12 @@ func (p *problems) questions(list []questionJSON, in AnalysisInput, base jsontex
 			if !p.conditions(o.Conditions, field+".") {
 				allOK = false
 			}
-			rule, _ := segment.ParseSegment(o.Conditions) // the zero rule for an empty list
-			if slices.ContainsFunc(seen, func(s segment.Rule) bool { return sameRule(s, rule) }) {
+			if slices.ContainsFunc(question.Options, func(other Option) bool {
+				return segment.SameConditions(o.Conditions, other.Conditions)
+			}) {
 				p.add("duplicate_option", field, nil)
 				allOK = false
 			}
-			seen = append(seen, rule)
 			question.Options = append(question.Options, Option{o.Label, detail, o.Conditions})
 		}
 		questions = append(questions, question)
@@ -387,12 +386,6 @@ func (p *problems) questions(list []questionJSON, in AnalysisInput, base jsontex
 		}
 	}
 	return questions
-}
-
-func sameRule(a, b segment.Rule) bool {
-	aText, aErr := a.ConditionsJSON()
-	bText, bErr := b.ConditionsJSON()
-	return string(aText) == string(bText) && (aErr == nil) == (bErr == nil)
 }
 
 // Choices goes through every combination of answers, one option for each question.

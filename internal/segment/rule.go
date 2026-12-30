@@ -316,8 +316,16 @@ func ParseParts(parts ...[]byte) (Rule, error) {
 	return ParseSegment(joined)
 }
 
-// Single is one condition of a list, in normal form. Two of them are equal if
-// their JSON is.
+// SameConditions compares two lists of conditions by their meaning. Never compare
+// their JSON as text: jsonb changes the order of the fields and the spaces. An
+// invalid list equals nothing, also not itself.
+func SameConditions(a, b []byte) bool {
+	first, errA := Split(a) // writes both in normal form
+	second, errB := Split(b)
+	return errA == nil && errB == nil && reflect.DeepEqual(first, second)
+}
+
+// Single is one condition of a list. Compare two of them with SameConditions.
 type Single struct {
 	Type string
 	JSON jsontext.Value

@@ -1,17 +1,22 @@
 package campaign
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/llm"
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/segment"
+	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/testdb"
 )
 
 const (
@@ -32,12 +37,15 @@ func output(conditions, offer, unsupported string, questions ...string) string {
 		`,"questions":[` + strings.Join(questions, ",") + `]}`
 }
 
-// conversation is a dialog that is stored and loaded after every step, like in
-// the database.
+// conversation is a dialog that is stored in Postgres and loaded after every step.
+// This is not the same as writing and reading JSON in Go: jsonb changes the order
+// of the fields and the spaces.
 type conversation struct {
 	*testing.T
 	brief string
 	Dialog
+	db         *pgxpool.Pool
+	campaignID string
 }
 
 func (c *conversation) reload() {
@@ -46,11 +54,37 @@ func (c *conversation) reload() {
 	if err != nil {
 		c.Fatal(err)
 	}
+	ctx := context.Background()
+	if c.db == nil {
+		c.db = dialogDB(c.T)
+		if err := c.db.QueryRow(ctx, `INSERT INTO campaigns (brief, status) VALUES ($1, 'needs_input') RETURNING id`, c.brief).Scan(&c.campaignID); err != nil {
+			c.Fatal(err)
+		}
+	}
+	if err := c.db.QueryRow(ctx, `UPDATE campaigns SET dialog = $2 WHERE id = $1 RETURNING dialog::text`, c.campaignID, string(data)).Scan(&data); err != nil {
+		c.Fatal(err)
+	}
 	c.Dialog = Dialog{}
 	if err := json.Unmarshal(data, &c.Dialog, json.RejectUnknownMembers(true)); err != nil {
 		c.Fatal(err)
 	}
 }
+
+// dialogDB returns one database for all conversations of a test.
+func dialogDB(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	dialogDBs.Lock()
+	defer dialogDBs.Unlock()
+	if dialogDBs.pools[t] == nil {
+		dialogDBs.pools[t] = testdb.New(t)
+	}
+	return dialogDBs.pools[t]
+}
+
+var dialogDBs = struct {
+	sync.Mutex
+	pools map[*testing.T]*pgxpool.Pool
+}{pools: map[*testing.T]*pgxpool.Pool{}}
 
 func (c *conversation) receive(id, output string, confirm bool) *Resolution {
 	c.Helper()

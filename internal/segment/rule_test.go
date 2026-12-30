@@ -339,3 +339,33 @@ func TestSplit(t *testing.T) {
 		}
 	}
 }
+
+func TestSameConditions(t *testing.T) {
+	const list = `[{"type":"city","in":["Ankara","İstanbul"]},{"type":"total_spent","min":1000}]`
+	for other, want := range map[string]bool{
+		list: true,
+		`[ {"in": ["istanbul", "ANKARA"], "type": "city"}, {"min": 1000.00, "type": "total_spent"} ]`: true, // as jsonb returns it
+		`[{"type":"total_spent","min":1000},{"type":"city","in":["Ankara","İstanbul"]}]`:              true,
+		`[{"type":"city","in":["Ankara","İstanbul"]},{"type":"total_spent","min":1000.01}]`:           false,
+		`[{"type":"city","in":["Ankara","İstanbul"]},{"type":"total_spent","max":1000}]`:              false,
+		`[{"type":"city","in":["Ankara"]},{"type":"total_spent","min":1000}]`:                         false,
+		`[{"type":"city","in":["Ankara","İstanbul"]}]`:                                                false,
+		`[]`: false, `null`: false, ``: false, `[{"type":"city"}]`: false,
+	} {
+		if got := SameConditions([]byte(list), []byte(other)); got != want {
+			t.Errorf("%s: got %v, want %v", other, got, want)
+		}
+		if got := SameConditions([]byte(other), []byte(list)); got != want {
+			t.Errorf("%s, other way round: got %v, want %v", other, got, want)
+		}
+	}
+	if !SameConditions([]byte(`[]`), []byte(` [ ] `)) {
+		t.Error("two empty lists are different")
+	}
+	// Nobody knows what an invalid list means, so it equals nothing.
+	for _, invalid := range []string{``, `null`, `{}`, `[{"type":"city"}]`} {
+		if SameConditions([]byte(invalid), []byte(invalid)) {
+			t.Errorf("%q equals itself", invalid)
+		}
+	}
+}

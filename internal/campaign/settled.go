@@ -23,6 +23,12 @@ type Settled struct {
 	Quote  string `json:"quote,omitzero"` // the words the choice was about
 }
 
+// is compares by meaning. The condition was in Postgres, which writes the same
+// JSON in another way.
+func (s Settled) is(c segment.Single) bool {
+	return segment.SameConditions(join([]jsontext.Value{s.Condition}), join([]jsontext.Value{c.JSON}))
+}
+
 type byType map[string]jsontext.Value
 
 // split returns validated conditions as a list and by type. A type is never there
@@ -95,7 +101,7 @@ func (d Decisions) protect(a llm.Analysis) (llm.Analysis, *Question, error) {
 	for _, c := range found {
 		s, ok := d.settled(c.Type)
 		switch {
-		case ok && string(s.Condition) != string(c.JSON):
+		case ok && !s.is(c):
 			earlier, changed = append(earlier, s.Condition), append(changed, c.JSON)
 		case !ok && slices.Contains(d.Removed, c.Type):
 			changed = append(changed, c.JSON)
@@ -169,22 +175,12 @@ func (d Decisions) protectQuestions(a *llm.Analysis) (asked map[string]bool, err
 }
 
 func equalOptions(options []llm.Option) bool {
-	seen := map[string]bool{}
-	for _, o := range options {
-		list, _, err := split(o.Conditions)
-		if err != nil {
-			return false // not possible, they were split before
-		}
-		var key []string
-		for _, c := range list {
-			key = append(key, string(c.JSON))
-		}
-		slices.Sort(key)
-		k := strings.Join(key, ",")
-		if seen[k] {
+	for i, o := range options {
+		if slices.ContainsFunc(options[:i], func(other llm.Option) bool {
+			return segment.SameConditions(o.Conditions, other.Conditions)
+		}) {
 			return true
 		}
-		seen[k] = true
 	}
 	return false
 }
@@ -217,7 +213,7 @@ func (d Decisions) settle(c Clarification, answers map[string]Answer) (Decisions
 	}
 	for _, condition := range certain {
 		s := Settled{Type: condition.Type, Condition: condition.JSON}
-		if before, ok := d.settled(s.Type); ok && string(before.Condition) == string(s.Condition) {
+		if before, ok := d.settled(s.Type); ok && before.is(condition) {
 			s = before
 		}
 		next.Settled = append(next.Settled, s)
@@ -244,7 +240,7 @@ func (d Decisions) settle(c Clarification, answers map[string]Answer) (Decisions
 			}
 			for _, condition := range list {
 				s := Settled{Type: condition.Type, Condition: condition.JSON, Chosen: true, Quote: q.Quote}
-				if before, ok := d.settled(s.Type); ok && string(before.Condition) == string(s.Condition) {
+				if before, ok := d.settled(s.Type); ok && before.is(condition) {
 					s.Quote = before.Quote // it was only added to this option
 				}
 				next.Settled = append(next.Settled, s)

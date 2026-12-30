@@ -64,6 +64,7 @@ Breaking one of these is a bug even if all tests pass.
 - `segment.Rule{}` is not "all customers". A rule that cannot be turned into SQL is an error. Never leave a condition out, because that makes the audience larger.
 - LLM output is read with `segment.ParseSegment` or `ParseParts`. `segment.Parse` and `ParseJSON` can return "all customers" and must not appear in `internal/llm`.
 - Only text the marketer typed is evidence for an offer. The label of a clicked option was written by the LLM.
+- `jsonb` changes the order of fields and the spaces. Never compare stored JSON as text. Parse it, and compare conditions with `segment.SameConditions`, rules with `Rule.Equal`. A test about stored data must go through real Postgres: writing and reading JSON in Go changes nothing and hides the bug.
 - An analysis after the first round never decides alone. Pass it through `Decisions.protect`, or a condition that the LLM forgot makes the audience larger.
 - `delivery` must not import `campaign`, because that package imports `llm`.
 - Money is whole kuruş in Go and `numeric` in Postgres, never a float.

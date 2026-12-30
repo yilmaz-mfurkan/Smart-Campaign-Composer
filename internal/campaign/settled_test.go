@@ -72,6 +72,17 @@ func TestLaterAnalysisAgainstSettledConditions(t *testing.T) {
 	}
 }
 
+// jsonb returns {"in": ["İstanbul"], "type": "city"} for what we stored as
+// {"type":"city","in":["İstanbul"]}. Compared as text, the marketer was asked to
+// choose between two identical audiences.
+func TestSameConditionsAfterPostgres(t *testing.T) {
+	c := afterFirstRound(t)
+	if got, want := string(c.Decisions.Settled[1].Condition), inIstanbul; got == want {
+		t.Fatalf("the dialog did not go through jsonb: %s", got)
+	}
+	c.wantRule(c.receive("round-2", output(conditions(inIstanbul, cart30), noOffer, women), false), segment.Segment, conditions(inIstanbul, cart30))
+}
+
 // Without the only condition, the new analysis would select everyone. That must be
 // said, and it needs the same explicit answer as always.
 func TestLosingTheOnlyConditionIsNotAllCustomersSilently(t *testing.T) {

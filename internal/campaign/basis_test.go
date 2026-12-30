@@ -58,3 +58,34 @@ func TestStale(t *testing.T) {
 		t.Error("a text without a basis is not stale")
 	}
 }
+
+// Text is stale if the rule or the intent changed. Postgres writes both in another
+// way than we do, and that must not count as a change.
+func TestStoredBasisIsNotStale(t *testing.T) {
+	c := newTestCampaign(t)
+	b := basis(t, `[{"type":"total_spent","min":1000.50},{"type":"city","in":["Ankara","İstanbul"]}]`, basisIntent)
+	written, err := b.Rule.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := b.Intent.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var storedRule, storedIntent []byte
+	c.scan(`UPDATE campaigns SET rule = $1, intent = $2 WHERE id = $3 RETURNING rule::text, intent::text`,
+		[]any{string(written), string(intent), c.id}, &storedRule, &storedIntent)
+	if string(storedRule) == string(written) || string(storedIntent) == string(intent) {
+		t.Fatalf("jsonb changed nothing, so this test proves nothing: %s, %s", storedRule, storedIntent)
+	}
+	stored := Basis{}
+	if stored.Rule, err = segment.ParseJSON(storedRule); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Intent, _, err = content.ParseIntent(storedIntent); err != nil {
+		t.Fatal(err)
+	}
+	if stored.stale(b) || b.stale(stored) {
+		t.Errorf("stale after storing: %s, %s", storedRule, storedIntent)
+	}
+}
