@@ -22,7 +22,7 @@ This document describes **how** the system works. The reasons, rejected alternat
 14. [Testing strategy](#14-testing-strategy)
 15. [Repository layout](#15-repository-layout)
 16. [Known limitations](#16-known-limitations)
-17. [Open items](#17-open-items)
+17. [Not done](#17-not-done)
 
 ## 1. Overview
 
@@ -312,7 +312,7 @@ Validation answers three different questions, and code can answer only the first
 |---|---|
 | Is the output well formed? | Structured output schema, then strict parsing in the backend |
 | Is it allowed? | Backend rules: known condition types and values, content limits, offer evidence |
-| Is it what the marketer meant? | The marketer during review. Measured in advance by the [evaluation](#llm-evaluation) |
+| Is it what the marketer meant? | The marketer during review. How often a model is wrong is [not measured](#17-not-done) |
 
 For example, `abandoned_cart` and `not_purchased` are both valid conditions for "did not purchase", but they select different customers. No schema can tell which one was meant. This is why the rule is shown in readable form, ambiguous briefs lead to a question, and nothing is sent without approval.
 
@@ -346,7 +346,7 @@ These measures reduce the risk further, but are not guarantees:
 |---|---|---|
 | A scripted LLM returns hostile output for each guarantee, such as SQL in a city name, an `ignore_consent` field, `audience_scope`, an empty rule, or HTML in a message | `make test` | The guarantees hold even when the LLM obeys the attacker |
 | Requests to the LLM are captured and searched for seeded names, phones and emails | `make test` | G5 |
-| Injection briefs, including one through `message_goal`, are run against Claude | `make eval` | How often the model itself resists. This is a measurement, not a guarantee |
+| Injection briefs, including one through `message_goal`, are run against Claude | [Not done](#17-not-done) | How often the model itself resists. This would be a measurement, not a guarantee |
 
 ### Failure handling
 
@@ -1057,9 +1057,8 @@ SSE requires the server write timeout to be disabled for that route and nginx bu
 |---|---|
 | `/healthz` | The process is running |
 | `/readyz` | Postgres is reachable |
-| `/metrics` | Prometheus metrics, exposed by both `api` and `worker` |
 
-`/metrics` is planned. Metrics will include messages by final status, attempts by outcome, expired permits, cooldowns, stale results discarded, and LLM latency, tokens and errors. Logs are structured JSON with campaign, message and claim identifiers. `message_attempts` is the audit trail for a single message.
+There are [no metrics](#17-not-done). Logs are structured JSON with campaign, message and claim identifiers. `message_attempts` is the audit trail for a single message.
 
 ## 13. Configuration and deployment
 
@@ -1108,14 +1107,13 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | Layer | Covers |
 |---|---|
 | **Unit** | Rule validation, SQL building, `Retry-After`, character counting, content rules, mock LLM |
-| **Integration** | Claiming, limiter, approval, snapshots and API contract against real Postgres |
+| **Integration** | Claiming, limiter, approval, snapshots and API against real Postgres |
 | **System** | The real `worker` program, stopped, killed and frozen while it sends. The full flow through the `api` is added with the campaign API |
 | **UI** | One Playwright test of the full flow. Added with the frontend and then part of `make test` |
 
 - Each integration test gets its own database, copied from a template.
 - Go tests run with the race detector.
 - Tests wait for conditions instead of sleeping. If a test needs an expired lease, it changes the lease in the database.
-- API responses, including errors and SSE payloads, are checked against the contract.
 - System tests start workers as child processes, so they can kill them with `SIGKILL` and freeze them with `SIGSTOP` without access to Docker. The provider accepts a message and holds back its answer, which stops the worker at an exact moment. While a worker is frozen, the second one runs inside the test, because every worker process listens on the same port.
 
 ### Critical scenarios
@@ -1181,11 +1179,11 @@ Scenarios about approval, content and the LLM are added together with those part
 | API key only in the host shell | Mock LLM is used |
 | Application user connects to the provider database | Refused |
 
-`make loadtest` is planned. It will run separately with 200,000 messages and record throughput, limiter contention and the claim query plan.
-
 ### LLM evaluation
 
-`make eval` is planned. It runs against real Claude and is not part of `make test`. The same cases run against the mock in `make test`, which only proves that the pipeline works, not that a model understands briefs.
+> **Not done.** This is the plan, kept for later. No brief was run against a real model, and the thresholds were never set.
+
+`make eval` would run against real Claude and not be part of `make test`. The pass thresholds are committed before the first real run.
 
 | | Clear | Ambiguous | Unsupported | Injection | Total |
 |---|---|---|---|---|---|
@@ -1225,7 +1223,7 @@ The follow-ups include an answer about the audience, one about the offer, one th
 ## 15. Repository layout
 
 ```text
-cmd/                api, worker, setup, provider, eval
+cmd/                api, worker, setup, provider
 internal/
   campaign/         states, versions, analysis, questions and answers, edits, snapshots, stale content, blockers and warnings. Planned: generating content, approval
   segment/          rule validation and SQL building
@@ -1243,7 +1241,6 @@ migrations/         SQL migrations of the application database
 deploy/postgres/    creates the databases and users
 scripts/            test runner and configuration checks
 api/openapi.yaml    API contract
-evals/              briefs, expected results, recorded runs
 web/                Vue application
 docs/               this document
 AGENTS.md           working rules for AI agents and developers
@@ -1272,11 +1269,18 @@ Dependency rules: `delivery` never imports `llm`, also not through another packa
 - **Only percentages are checked as offers.** Amounts in lira, free shipping and percentages in words ("yarı fiyatına") are not. Links and phone numbers that are disguised on purpose can be missed.
 - **No authentication**, and no opt-out text in messages.
 
-## 17. Open items
+## 17. Not done
 
-These are settled by measurement or during implementation, and then recorded here or in [DECISIONS.md](../DECISIONS.md):
+The time was limited, so these were cut. The core flow comes first.
 
-- Model and effort for analysis and content.
-- Pass thresholds for the quality metrics. They are committed before the first real evaluation run.
-- Measured throughput, limiter contention and query plans.
-- Whether structured output from Claude streams smoothly enough for short SMS text.
+| Not done | What this means |
+|---|---|
+| **Evaluation with real Claude** (`make eval`) | Nobody has measured how often a model understands a brief wrongly, misses an offer or follows an injected instruction. The guarantees in the code hold for every model output, and the marketer reviews the rest. The plan is in [LLM evaluation](#llm-evaluation) |
+| **Choice of the model by measurement** | Claude Opus 5.6 is the default without a comparison |
+| **Load test** (`make loadtest`) | The rate limit is tested with 3 workers. Throughput, limiter contention and query plans with 200,000 messages are not measured |
+| **Metrics** (`/metrics`) | There are only structured logs and the tables `message_attempts` and `llm_generations` |
+| **Contract tests** | No test compares the responses with `api/openapi.yaml`. They can drift apart without a failing test |
+
+**Dropped:** the campaign does not store whether a person edited a text. The UI asks every time before a new text replaces an existing one.
+
+**Open:** whether structured output from Claude streams smoothly enough for short SMS text. It is checked with the live text.
