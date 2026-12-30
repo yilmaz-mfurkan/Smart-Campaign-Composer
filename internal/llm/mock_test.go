@@ -129,6 +129,12 @@ func TestCartExample(t *testing.T) {
 		t.Errorf("got quote %q, recommendation %+v", q.Quote, q.Recommendation)
 	}
 
+	// Without a reminder, nothing speaks for one option.
+	other := analyze(t, AnalysisInput{Brief: "Sepetine ürün ekleyip alışveriş yapmayan kullanıcılara duyuralım"})
+	if len(other.Questions) != 1 || other.Questions[0].Recommendation != nil {
+		t.Errorf("no reminder: got questions %+v", other.Questions)
+	}
+
 	// An own answer about the period changes both options.
 	a = analyze(t, AnalysisInput{Brief: e.Brief, Answers: []Answer{{Text: "son 7 gün olsun", Typed: true}}})
 	if len(a.Questions) != 1 || !segment.SameConditions(a.Questions[0].Options[0].Conditions, []byte(`[{"type":"abandoned_cart","within_days":7}]`)) {

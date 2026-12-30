@@ -302,7 +302,7 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 - **Why also measure unnecessary questions?** A model that always asks would never be confidently wrong, but would be frustrating to use.
 - **Why a held-out set?** Improving prompts and choosing a model on the same briefs would make the result look better than it is. The 8 held-out briefs are used only for the final report.
 
-**Limits:** With 24 briefs, zero errors is a good sign, not proof. We estimate a cost of $6-7 for all three models, to be replaced with measured numbers.
+**Limits:** With 24 briefs, zero errors is a good sign, not proof. We estimate a cost of $6-7 for all three models, to be replaced with measured numbers. The 6 follow-ups were added later and are not in it.
 
 **Related choices:** Server-side fallback to another model on refusal stays off, because the model that answers must be the one we evaluated. Opus 5.6 requires 30-day data retention, which is acceptable here because no customer data is sent.
 

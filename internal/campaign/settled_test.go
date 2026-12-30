@@ -83,6 +83,18 @@ func TestSameConditionsAfterPostgres(t *testing.T) {
 	c.wantRule(c.receive("round-2", output(conditions(inIstanbul, cart30), noOffer, women), false), segment.Segment, conditions(inIstanbul, cart30))
 }
 
+// A selection stays one in every later round, also if the analysis in between
+// repeated it or left it out. Otherwise the marketer would be asked about it again.
+func TestSelectionStaysOneInEveryRound(t *testing.T) {
+	for _, second := range []string{conditions(inIstanbul, cart30), conditions(inIstanbul)} {
+		c := afterFirstRound(t)
+		c.receive("round-2", output(second, noOffer, women, spentQuestion), false)
+		c.wantQuestions("q1")
+		c.answer(submit("round-2", `{"question":"q1","text":"en az 2000"}`))
+		c.wantRule(c.receive("round-3", output(conditions(inIstanbul, spent2000), noOffer, women), false), segment.Segment, conditions(cart30, inIstanbul, spent2000))
+	}
+}
+
 // Without the only condition, the new analysis would select everyone. That must be
 // said, and it needs the same explicit answer as always.
 func TestLosingTheOnlyConditionIsNotAllCustomersSilently(t *testing.T) {
