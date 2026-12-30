@@ -10,7 +10,7 @@ import QuestionsScreen from './QuestionsScreen.vue'
 import ReviewScreen from './ReviewScreen.vue'
 
 const props = defineProps<{ campaign: Campaign; act: Act; /** No live updates at the moment. */ interrupted?: boolean }>()
-const emit = defineEmits<{ reuse: [brief: string]; retry: [] }>()
+const emit = defineEmits<{ reuse: [brief: string]; retry: []; unsaved: [unsaved: boolean] }>()
 
 const root = ref<HTMLElement>()
 /**
@@ -76,7 +76,7 @@ const reuse = () => emit('reuse', props.campaign.brief)
       @typed="typed[$event.id] = $event"
     />
     <DeliveryScreen v-else-if="campaign.status === 'sending' || campaign.status === 'completed'" :campaign @reuse="reuse" />
-    <AnalysisScreen v-else :campaign :act @reuse="reuse" />
+    <AnalysisScreen v-else :campaign :act @reuse="reuse" @unsaved="emit('unsaved', $event)" />
   </div>
 </template>
 

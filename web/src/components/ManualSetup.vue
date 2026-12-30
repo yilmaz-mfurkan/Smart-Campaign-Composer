@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, reactive, useTemplateRef, watch } from 'vue'
 import type { Intent, Rule } from '../api/types'
 import { audienceKey, toAudienceDraft, toRule } from '../logic/audience'
 import { detailsKey, toDetailsDraft, toIntent } from '../logic/details'
@@ -10,11 +10,16 @@ import { useSaving } from './saving'
 import SavingProblems from './SavingProblems.vue'
 
 const props = defineProps<{ save: (rule: Rule, intent: Intent) => Promise<void> }>()
-const emit = defineEmits<{ back: [] }>()
+const emit = defineEmits<{ back: []; /** Something is filled in that is not saved. */ unsaved: [unsaved: boolean] }>()
 
 // Nothing is chosen in advance. The marketer decides about the offer, too.
 const audience = reactive(toAudienceDraft(null))
 const details = reactive(toDetailsDraft(null))
+
+const content = () => JSON.stringify([audience, details])
+const empty = content()
+watch(computed(() => content() !== empty), (filled) => emit('unsaved', filled))
+onBeforeUnmount(() => emit('unsaved', false))
 
 const root = useTemplateRef<HTMLElement>('root')
 const { busy, problems, other, failure, save: saving } = useSaving(root, (field) => audienceKey(field, audience) ?? detailsKey(field), false)

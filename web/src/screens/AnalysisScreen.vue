@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import type { Act, Campaign, Intent, Rule } from '../api/types'
 import AppIcon from '../components/AppIcon.vue'
+import LoseFormDialog from '../components/LoseFormDialog.vue'
 import MainButton from '../components/MainButton.vue'
 import ManualSetup from '../components/ManualSetup.vue'
 import NoticeBox from '../components/NoticeBox.vue'
@@ -9,13 +10,16 @@ import RailButton from '../components/RailButton.vue'
 import { analysisErrorText, errorText, type ErrorText } from '../wording/problems'
 
 const props = defineProps<{ campaign: Campaign; act: Act }>()
-const emit = defineEmits<{ reuse: [] }>()
+const emit = defineEmits<{ reuse: []; /** The manual form has something that is not saved. */ unsaved: [unsaved: boolean] }>()
 
 const failure = computed(() => (props.campaign.status === 'analysis_failed' ? analysisErrorText(props.campaign.error) : null))
 
 const busy = ref(false)
 const error = ref<ErrorText | null>(null)
+/** A result of the AI replaces the form, so this asks first if it is filled in. */
+const asking = ref(false)
 async function retry() {
+  asking.value = false
   busy.value = true
   error.value = null
   try {
@@ -30,6 +34,13 @@ async function retry() {
 /* --- without the AI --- */
 const opened = ref(false)
 const showing = ref(false)
+const filled = ref(false)
+// Passed on directly. A watcher here has already stopped when saving replaces this screen,
+// and the page would go on asking about a form that is saved.
+function setFilled(now: boolean) {
+  filled.value = now
+  emit('unsaved', now)
+}
 const heading = useTemplateRef<HTMLElement>('heading')
 async function show(on: boolean) {
   opened.value = true
@@ -61,14 +72,21 @@ const setUp = (rule: Rule, intent: Intent) => props.act({ type: 'edit', version:
       </template>
       <blockquote class="written">{{ campaign.brief }}</blockquote>
       <NoticeBox v-if="error && !showing" kind="problem" role="alert" :title="error.title" :detail="error.detail" />
-      <ManualSetup v-if="opened" v-show="failure && showing" :save="setUp" @back="show(false)" />
+      <ManualSetup v-if="opened" v-show="failure && showing" :save="setUp" @back="show(false)" @unsaved="setFilled" />
       <div v-if="failure && !showing" class="row wrap buttons">
         <span class="row wrap">
           <button type="button" class="button" :aria-disabled="busy || undefined" @click="busy || show(true)">Set up manually</button>
           <button type="button" class="button quiet" @click="emit('reuse')">Start a new campaign with this brief</button>
         </span>
-        <MainButton icon="redo" :busy @press="retry">{{ busy ? 'Starting…' : 'Try again' }}</MainButton>
+        <MainButton icon="redo" :busy @press="filled ? (asking = true) : retry()">{{ busy ? 'Starting…' : 'Try again' }}</MainButton>
       </div>
+      <LoseFormDialog
+        v-if="asking"
+        title="Try again with AI?"
+        detail="If the AI can read your brief this time, its result replaces the form you filled in."
+        button="Try again"
+        @answer="$event ? retry() : (asking = false)"
+      />
     </section>
   </div>
 </template>

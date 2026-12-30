@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { send } from '../api'
 import { ApiError } from '../api/error'
 import { follow } from '../api/live'
 import type { Act, Campaign } from '../api/types'
+import LoseFormDialog from '../components/LoseFormDialog.vue'
 import { wasSaved } from '../logic/conflict'
 import { isNewer, withDelivery } from '../logic/order'
 import CampaignView from '../screens/CampaignView.vue'
@@ -70,14 +71,42 @@ const act: Act = async (action) => {
   }
 }
 
-function reuse(brief: string) {
-  unsentBrief.value = brief
-  void router.push('/')
+/* --- leaving with a form that is not saved --- */
+const unsaved = ref(false)
+const leaving = shallowRef<((leave: boolean) => void) | null>(null)
+function answer(leave: boolean) {
+  leaving.value?.(leave)
+  leaving.value = null
+}
+function mayLeave(): true | Promise<boolean> {
+  answer(false) // an earlier question that is still open, after the back button
+  return !unsaved.value || new Promise((resolve) => (leaving.value = resolve))
+}
+onBeforeRouteLeave(mayLeave)
+onBeforeRouteUpdate(mayLeave)
+// Saved in the meantime, so there is nothing left to ask about.
+watch(unsaved, (now) => now || answer(true))
+
+// Reloading and closing the tab can only show the question of the browser.
+const askBeforeUnload = (event: BeforeUnloadEvent) => unsaved.value && event.preventDefault()
+window.addEventListener('beforeunload', askBeforeUnload)
+onBeforeUnmount(() => window.removeEventListener('beforeunload', askBeforeUnload))
+
+async function reuse(brief: string) {
+  const refused = await router.push('/')
+  if (!refused) unsentBrief.value = brief
 }
 </script>
 
 <template>
   <MessagePage v-if="gone" :text="errorText(gone)" />
-  <CampaignView v-else-if="campaign" :campaign :act :interrupted="interrupted !== null" @reuse="reuse" @retry="live?.retry()" />
+  <CampaignView v-else-if="campaign" :campaign :act :interrupted="interrupted !== null" @reuse="reuse" @retry="live?.retry()" @unsaved="unsaved = $event" />
   <MessagePage v-else-if="interrupted" :text="errorText(interrupted)" can-retry @retry="live?.retry()" />
+  <LoseFormDialog
+    v-if="leaving"
+    title="Leave without saving?"
+    detail="The form you filled in is not saved. It is lost if you leave this page."
+    button="Leave"
+    @answer="answer"
+  />
 </template>
