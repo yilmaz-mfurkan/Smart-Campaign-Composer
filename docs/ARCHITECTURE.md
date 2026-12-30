@@ -862,14 +862,14 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 |---|---|
 | **Unit** | Rule validation, SQL building, `Retry-After`, character counting, content rules, mock LLM |
 | **Integration** | Claiming, limiter, approval, snapshots and API contract against real Postgres |
-| **System** | Real `api`, `worker` and `provider` processes, end to end |
+| **System** | The real `worker` program, stopped, killed and frozen while it sends. The full flow through the `api` is added with the campaign API |
 | **UI** | One Playwright test of the full flow. Added with the frontend and then part of `make test` |
 
 - Each integration test gets its own database, copied from a template.
 - Go tests run with the race detector.
-- Tests wait for conditions instead of sleeping. Leases and timeouts are shortened by configuration.
+- Tests wait for conditions instead of sleeping. If a test needs an expired lease, it changes the lease in the database.
 - API responses, including errors and SSE payloads, are checked against the contract.
-- System tests start workers as child processes, so they can kill them with `SIGKILL` and freeze them with `SIGSTOP` without access to Docker.
+- System tests start workers as child processes, so they can kill them with `SIGKILL` and freeze them with `SIGSTOP` without access to Docker. The provider accepts a message and holds back its answer, which stops the worker at an exact moment. While a worker is frozen, the second one runs inside the test, because every worker process listens on the same port.
 
 ### Critical scenarios
 
@@ -888,6 +888,7 @@ With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and
 | Every response lost until the budget is used | One accepted message, and the message ends as `unknown` |
 | Worker killed after acceptance, before storing the result | 2 requests, 1 acceptance. Attempts are `lease_expired`, then `accepted` |
 | Worker frozen past its lease, then resumed | No burst and no overwritten result |
+| Worker frozen in the middle of a transaction | Everything else is recovered. Its own message is recovered when the process ends |
 | One message or campaign is locked | The periodic checks recover everything else |
 | 429 in both `Retry-After` formats | The channel waits, the other channel continues |
 | Several 429 responses at the same time with different `Retry-After` values | The channel resumes after the latest one. Waits are not added together, and no retry budget is used |
@@ -951,7 +952,7 @@ internal/
   database/         applying migrations
   seed/             demo customers and edge cases
   service/          health checks, configuration and shutdown
-  systemtest/       tests of the environment, such as database isolation
+  systemtest/       tests of the environment and of the real worker program
   testdb/           one database per integration test
 migrations/         SQL migrations of the application database
 deploy/postgres/    creates the databases and users
