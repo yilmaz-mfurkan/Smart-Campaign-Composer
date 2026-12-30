@@ -349,10 +349,16 @@ The UI always shows which one is active. The key is passed to the SDK explicitly
 
 The mock is a small keyword-based parser. It returns **raw JSON** and streams it in chunks, so it goes through the same parsing and validation as Claude. It cannot know what it failed to understand, therefore:
 
-- A brief that exactly matches one of the three bundled examples is not confirmed. The backend makes this comparison (`llm.IsExample`).
+- A brief that exactly matches one of the four bundled examples is not confirmed. The backend makes this comparison (`llm.IsExample`).
 - For any other brief, the backend asks for confirmation of what was understood.
 
-**The examples** are in `internal/llm/examples.go` and nowhere else. The UI will get them from `GET /config` (planned). One of them says "recently" and leads to a question, the other two continue directly.
+**The examples** are in `internal/llm/examples.go` and nowhere else. The UI will get them from `GET /config` (planned). Two of them lead to a question:
+
+| Example | Shows |
+|---|---|
+| New coffee collection | A question without a recommendation, because nothing in the brief says what "recently" means |
+| Weekend tasting, Winter brew guide | No question. The second one selects only email |
+| Abandoned cart reminder (the brief of the case) | A question with a recommendation. "Alışveriş yapmayan" can mean after the cart addition or not at all in 30 days, and "indirim hatırlatması" speaks for the first |
 
 New phrases are added to the mock only when a bundled example or a test needs them.
 
@@ -992,7 +998,7 @@ Each side owns its schema. `setup` migrates only the application database, and t
 - **`acknowledged`** contains exactly the codes that require it. A missing or additional one returns `422`.
 - **Each channel** returns its number of eligible recipients. The approval creates messages only for channels that have some.
 - **Offer evidence** is `{ quote, source }`, with `brief` or `answer`. It is `null` once a person sets or changes the offer.
-- **`GET /config`** returns which LLM is active, whether the demo tools are on, and the three example briefs. It says nothing about the key.
+- **`GET /config`** returns which LLM is active, whether the demo tools are on, and the four example briefs. It says nothing about the key.
 - **The campaign includes the delivery counts**, so the final numbers are not missed when the stream closes.
 
 ### SSE events

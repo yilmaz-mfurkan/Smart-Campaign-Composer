@@ -65,7 +65,8 @@ func has(text string, words ...string) bool {
 
 var dayNumber = regexp.MustCompile(`(?i)(\d+)[\s-]?(?:gün|day)`)
 
-// audience finds the certain conditions, and asks what "recently" means.
+// audience finds the certain conditions. It asks what "recently" means, and which
+// customers with a cart "did not buy".
 func audience(in AnalysisInput) (conditions, questions []object) {
 	conditions, questions = []object{}, []object{}
 	if cities, ok := newest(in, func(text string) ([]string, bool) {
@@ -103,6 +104,9 @@ func audience(in AnalysisInput) (conditions, questions []object) {
 	default:
 		days = 30 // listed as an assumption, because the brief does not contain it
 	}
+	if kind == "abandoned_cart" && has(in.Brief, notPurchased) {
+		return conditions, append(questions, cartQuestion(in.Brief, days))
+	}
 	return append(conditions, object{"type": kind, "within_days": days}), questions
 }
 
@@ -120,6 +124,30 @@ func recentlyQuestion() object {
 		},
 		// Nothing in the brief speaks for one of them.
 		"recommendation": nil,
+	}
+}
+
+const notPurchased = "alışveriş yapmayan"
+
+var reminder = regexp.MustCompile(`(?i)(?:indirim\s)?hatırlat\p{L}*`)
+
+// cartQuestion asks whether a purchase before the cart addition counts. The first
+// option is recommended only if the brief asks for a reminder.
+func cartQuestion(brief string, days int) object {
+	var recommendation any
+	if quote := reminder.FindString(brief); quote != "" {
+		recommendation = object{"quote": quote,
+			"reason": "A reminder is about the cart they left, not about what they bought before it."}
+	}
+	return object{
+		"text": "Which customers did not buy?", "quote": notPurchased,
+		"options": []object{
+			{"label": "Nothing after adding to cart", "detail": "Includes people who bought something before that.",
+				"conditions": []object{{"type": "abandoned_cart", "within_days": days}}},
+			{"label": fmt.Sprintf("Nothing at all in the last %d days", days), "detail": "Leaves out people who bought something before adding to cart.",
+				"conditions": []object{{"type": "added_to_cart", "within_days": days}, {"type": "not_purchased", "within_days": days}}},
+		},
+		"recommendation": recommendation,
 	}
 }
 

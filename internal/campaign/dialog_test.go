@@ -554,6 +554,39 @@ func TestCombinations(t *testing.T) {
 	}
 }
 
+// The case brief from the first analysis to the rule, with the mock.
+func TestCartExample(t *testing.T) {
+	examples := llm.Examples()
+	brief := examples[len(examples)-1].Brief
+	start := func() *conversation {
+		reply, err := llm.Mock{}.Analyze(t.Context(), llm.AnalysisInput{Brief: brief})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &conversation{T: t, brief: brief}
+		c.receive("x", string(reply.JSON), !llm.IsExample(brief))
+		c.wantQuestions("q1")
+		return c
+	}
+	c := start()
+	q := c.Current.Questions[0]
+	if q.Recommended == nil || q.Recommended.Option != "a" {
+		t.Errorf("got recommendation %+v", q.Recommended)
+	}
+	// The brief contains the 30 days, so nothing is assumed.
+	if len(q.Options[0].Assumptions)+len(q.Options[1].Assumptions)+len(c.Current.Assumptions) != 0 {
+		t.Errorf("got assumptions %+v", q.Options)
+	}
+	r := c.answer(submit("x", q1a))
+	c.wantRule(r, segment.Segment, conditions(inIstanbul, cart30))
+	if r.Intent.OfferPercent != 30 {
+		t.Errorf("got %+v", r.Intent)
+	}
+	c = start()
+	c.wantRule(c.answer(submit("x", q1b)), segment.Segment,
+		conditions(inIstanbul, `{"type":"added_to_cart","within_days":30}`, `{"type":"not_purchased","within_days":30}`))
+}
+
 // The marketer confirms the certain conditions as well. A value they never wrote
 // must be visible before that, and not only for options and at the end.
 func TestAssumptionsOfTheCertainConditions(t *testing.T) {

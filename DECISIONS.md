@@ -277,7 +277,7 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 ### 14. The mock LLM is a small parser that admits its limits
 
-**Decision:** Without an API key, a keyword-based parser returns raw JSON through the same pipeline as Claude. Known unambiguous examples continue directly, and any other brief asks the marketer to confirm what was understood.
+**Decision:** Without an API key, a keyword-based parser returns raw JSON through the same pipeline as Claude. The bundled examples need no confirmation, and any other brief asks the marketer to confirm what was understood.
 
 | Alternative | Why not |
 |---|---|
@@ -288,6 +288,8 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 **Why:** For "women over 25 in Bursa", the mock recognizes only the city. It cannot know what it missed, so continuing would target everyone in Bursa.
 
 **The examples have one place.** They are in the backend, next to the mock that knows them, and the UI will get them from the API. A copy in the UI could differ by one character, and the example would then ask for confirmation.
+
+**What changed:** The abandoned cart brief of the case became the fourth example. The other three either had no question or one without a recommendation, so nobody could see a recommendation without a Claude key.
 
 **Trade-off:** One extra click for custom briefs without a key.
 

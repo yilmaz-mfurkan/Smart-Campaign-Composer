@@ -55,8 +55,8 @@ func example(t *testing.T, title string) Example {
 func TestExamples(t *testing.T) {
 	const cities = `{"type":"city","in":["Ankara","İzmir"]}`
 	const last60 = `[` + cities + `,{"type":"purchased","within_days":60}]`
-	if n := len(Examples()); n != 3 {
-		t.Fatalf("got %d examples, want 3", n)
+	if n := len(Examples()); n != 4 {
+		t.Fatalf("got %d examples, want 4", n)
 	}
 
 	coffee := example(t, "New coffee collection")
@@ -95,6 +95,44 @@ func TestExamples(t *testing.T) {
 		if name != "coffee" && len(tt.a.Questions) != 0 {
 			t.Errorf("%s: got questions %+v", name, tt.a.Questions)
 		}
+	}
+}
+
+// The brief of the case can mean two audiences. A reminder about the cart speaks for
+// the first one, so this example shows a recommendation.
+func TestCartExample(t *testing.T) {
+	e := example(t, "Abandoned cart reminder")
+	if e.Brief != "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun." {
+		t.Errorf("the brief is not the one of the case: %q", e.Brief)
+	}
+	a := analyze(t, AnalysisInput{Brief: e.Brief})
+	wantConditions(t, a, `[{"type":"city","in":["İstanbul"]}]`)
+	if a.Intent != (content.Intent{OfferPercent: 30, Tone: "friendly", Language: "tr", MessageGoal: "Sepete eklenen ürünleri hatırlat"}) || a.Offer.Quote != "%30" {
+		t.Errorf("got intent %+v, offer %+v", a.Intent, a.Offer)
+	}
+	if !slices.Equal(a.Channels, []string{"sms", "email"}) || len(a.Unsupported) != 0 {
+		t.Errorf("got channels %q, unsupported %q", a.Channels, a.Unsupported)
+	}
+	if len(a.Questions) != 1 || len(a.Questions[0].Options) != 2 {
+		t.Fatalf("got questions %+v", a.Questions)
+	}
+	q := a.Questions[0]
+	for i, want := range []string{
+		`[{"type":"abandoned_cart","within_days":30}]`,
+		`[{"type":"added_to_cart","within_days":30},{"type":"not_purchased","within_days":30}]`,
+	} {
+		if !segment.SameConditions(q.Options[i].Conditions, []byte(want)) {
+			t.Errorf("option %d: got %s, want %s", i, q.Options[i].Conditions, want)
+		}
+	}
+	if q.Quote != "alışveriş yapmayan" || q.Recommendation == nil || q.Recommendation.Quote != "indirim hatırlatması" {
+		t.Errorf("got quote %q, recommendation %+v", q.Quote, q.Recommendation)
+	}
+
+	// An own answer about the period changes both options.
+	a = analyze(t, AnalysisInput{Brief: e.Brief, Answers: []Answer{{Text: "son 7 gün olsun", Typed: true}}})
+	if len(a.Questions) != 1 || !segment.SameConditions(a.Questions[0].Options[0].Conditions, []byte(`[{"type":"abandoned_cart","within_days":7}]`)) {
+		t.Errorf("own period: got %+v", a.Questions)
 	}
 }
 

@@ -57,6 +57,18 @@ var examples = []Example{
 			bodyOffer: "Bu hafta tüm kış kahvelerinde %%%d indirim var.",
 		},
 	},
+	{
+		Title: "Abandoned cart reminder",
+		Brief: "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.",
+		goal:  "Sepete eklenen ürünleri hatırlat",
+		text: exampleText{
+			sms:       "Merhaba {{first_name}}, sepetindeki ürünler seni bekliyor!",
+			smsOffer:  "Şimdi %%%d indirim var.",
+			subject:   "Sepetin seni bekliyor",
+			body:      "Sepetine eklediğin ürünler hâlâ seni bekliyor.",
+			bodyOffer: "Alışverişini şimdi %%%d indirimle tamamlayabilirsin.",
+		},
+	},
 }
 
 // Examples returns the briefs that the UI offers.
