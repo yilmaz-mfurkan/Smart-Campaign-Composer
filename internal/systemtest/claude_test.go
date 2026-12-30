@@ -84,6 +84,7 @@ func insteadOfClaude(t *testing.T, server http.Handler) (env []string) {
 func TestAPIWithClaude(t *testing.T) {
 	const (
 		key      = "test-key-for-the-fake-server"
+		model    = "claude-opus-5-6" // not the default
 		brief    = "Duyuru: İzmir'deki müşterilere %20 indirimi SMS ve e-posta ile duyur"
 		rest     = `"channels":["sms","email"],"intent":{"offer":{"type":"percent","value":20,"evidence":"%20 indirimi"},"tone":"friendly","language":"tr","message_goal":"İndirimi duyur"},"unsupported":[],"questions":[]}`
 		analysis = `{"conditions":[{"type":"city","in":["İzmir"]}],` + rest
@@ -95,7 +96,7 @@ func TestAPIWithClaude(t *testing.T) {
 
 	s := newSystem(t, 0)
 	s.exec(`DELETE FROM customers WHERE id > 20`)
-	api := s.startAPI(buildAPI(t), append(insteadOfClaude(t, claude), "ANTHROPIC_API_KEY="+key,
+	api := s.startAPI(buildAPI(t), append(insteadOfClaude(t, claude), "ANTHROPIC_API_KEY="+key, "CLAUDE_MODEL="+model,
 		// None of these may be used.
 		"ANTHROPIC_BASE_URL=http://127.0.0.1:1", "ANTHROPIC_AUTH_TOKEN=other-token")...)
 	s.wantLLM("claude")
@@ -139,6 +140,9 @@ func TestAPIWithClaude(t *testing.T) {
 	}
 
 	for _, r := range claude.Requests() {
+		if r.Fields.Model != model {
+			t.Errorf("a %s request is for %q, want the model in the setting", r.Kind, r.Fields.Model)
+		}
 		if got := r.Header.Get("Authorization"); got != "Bearer "+key {
 			t.Errorf("a request has the credentials %q", got)
 		}

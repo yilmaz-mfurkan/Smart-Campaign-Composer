@@ -25,7 +25,7 @@ func newClaudeTest(t *testing.T) (*serviceTest, *testclaude.Server) {
 	server := testclaude.New(t)
 	server.Prepare(testclaude.SMS, testclaude.Says(goodText))
 	s := newServiceTest(t)
-	model := Model{LLM: llm.NewClaude(claudeKey, server.URL), Provider: "claude", Name: string(llm.ClaudeModel)}
+	model := Model{LLM: llm.NewClaude(claudeKey, llm.DefaultClaudeModel, server.URL), Provider: "claude", Name: llm.DefaultClaudeModel}
 	s.Service = NewService(s.testCampaign.db, model, slog.New(slog.NewJSONHandler(s.logs, nil)))
 	t.Cleanup(func() {
 		s.Service.Close()

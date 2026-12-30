@@ -297,9 +297,29 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 ### 15. The model should be chosen by measurement
 
-> **Not done.** The evaluation was cut because of the deadline, so Claude Opus 5.6 is the default without a comparison. Everything below is the plan.
+**Decision:** Both calls use Claude Haiku 5.5, unless `CLAUDE_MODEL` in `.env` names another model. The effort is medium.
 
-**Decision:** Start with Claude Opus 5.6, run the same evaluation on Sonnet 5.6 and Haiku 5.5, and choose the best balance of quality, latency and cost among those that pass the gates.
+**The model was chosen for its cost and was not measured**, because the evaluation was cut. The owner pays for the calls. Per token, Haiku costs a fortieth of Opus 5.6 and a twentieth of Sonnet 5.6. We do not know whether it understands briefs well enough, or how much better a larger model would be.
+
+**Why this is acceptable:** The guarantees do not depend on the model. Its output is validated, an offer needs proof from the brief, and a person approves the audience and the texts. A weaker model can cause more questions, more corrective calls and more wrong proposals, and the marketer has to notice the last ones.
+
+**What we checked in the documentation**, compared with Opus 5.6:
+
+| | Haiku 5.5 | For our two calls |
+|---|---|---|
+| Thinking | On by default, and it can be switched off | No difference. We do not send the parameter, and the limit of 16,000 tokens includes the thinking |
+| Effort | The same levels, also medium by default | No difference. We send it explicitly |
+| Structured output | Fixed words can come back with another capitalization. An optional field can be left out. At most 24 optional fields and 16 with several types | Another capitalization is invalid output and leads to the corrective call. All our fields are required, and the schemas are far below the limits |
+| Stop reasons | No `schema_enforcement_failed`. A refusal is possible, without a fallback on the server | Both were already handled. We do not use that fallback |
+| Data retention | No requirement of 30 days | An account with zero data retention can use it, too |
+
+**What changed:** Claude Opus 5.6 was the first default, as the starting point of the comparison below. Without the comparison, there is no measured reason to pay for it.
+
+#### The plan for the comparison
+
+> **Not done.** The evaluation was cut because of the deadline. This is the plan, kept for later.
+
+**Plan:** Start with Claude Opus 5.6, run the same evaluation on Sonnet 5.6 and Haiku 5.5, and choose the best balance of quality, latency and cost among those that pass the gates.
 
 - **Gates:** no confident but wrong audience, and no successful injection.
 - **Why compare selected customers, not only rules?** The customer set decides who gets a message. Rules can differ and be equally right, or look similar and select different people.
@@ -308,7 +328,7 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 **Limits:** With 24 briefs, zero errors is a good sign, not proof. We estimate a cost of $6-7 for all three models, to be replaced with measured numbers. The 6 follow-ups were added later and are not in it.
 
-**Related choices:** Server-side fallback to another model on refusal stays off, because the model that answers must be the one we evaluated. Opus 5.6 requires 30-day data retention, which is acceptable here because no customer data is sent.
+**Related choices:** Server-side fallback to another model on refusal stays off, because the model that answers must be the one we evaluated. Opus 5.6 would require 30-day data retention, which is acceptable here because no customer data is sent.
 
 **Known cost:** Both calls use medium effort, which is the default of the API and was not compared with others. A refusal ends in an error, and the marketer continues by hand.
 

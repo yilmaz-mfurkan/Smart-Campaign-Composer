@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -59,7 +60,7 @@ func run() error {
 	}
 	defer db.Close()
 
-	model := chooseModel(os.Getenv("ANTHROPIC_API_KEY"))
+	model := chooseModel(os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("CLAUDE_MODEL"))
 	slog.Info("LLM selected", "llm", model.Provider, "model", model.Name)
 	campaigns := campaign.NewService(db, model, slog.Default())
 	// At a signal, all calls and streams end at once. Otherwise the running streams
@@ -98,9 +99,10 @@ func run() error {
 
 // chooseModel is the only place that decides between Claude and the mock, once for
 // the life of the process. An error of Claude therefore cannot end in the mock.
-func chooseModel(key string) campaign.Model {
+func chooseModel(key, claudeModel string) campaign.Model {
 	if key = strings.TrimSpace(key); key != "" {
-		return campaign.Model{LLM: llm.NewClaude(key, ""), Provider: campaign.Claude, Name: string(llm.ClaudeModel)}
+		claudeModel = cmp.Or(strings.TrimSpace(claudeModel), llm.DefaultClaudeModel)
+		return campaign.Model{LLM: llm.NewClaude(key, claudeModel, ""), Provider: campaign.Claude, Name: claudeModel}
 	}
 	return campaign.Model{LLM: llm.Mock{Pause: mockPause}, Provider: campaign.Mock, Name: llm.MockModel}
 }

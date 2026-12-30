@@ -17,9 +17,10 @@ import (
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/content"
 )
 
-// ClaudeModel is the model of both calls. It thinks before every answer, and how
-// much depends on the effort.
-const ClaudeModel = anthropic.ModelClaudeOpus5_6
+// DefaultClaudeModel is used for both calls if no other model is set. It was chosen
+// for its price and not measured. It thinks before every answer, and how much depends
+// on the effort.
+const DefaultClaudeModel = string(anthropic.ModelClaudeHaiku5_5)
 
 const (
 	analysisEffort = anthropic.OutputConfigEffortMedium
@@ -34,24 +35,27 @@ const (
 )
 
 // Claude is the real LLM. Every call costs money.
-type Claude struct{ client anthropic.Client }
+type Claude struct {
+	client anthropic.Client
+	model  string
+}
 
-// NewClaude returns a client that uses only this key. An empty baseURL is the real
-// API. Tests use the address of a local server.
-func NewClaude(key, baseURL string) *Claude {
+// NewClaude returns a client that uses only this key and this model. The model must
+// accept an effort and a schema. An empty baseURL is the real API. Tests use the address of a local server.
+func NewClaude(key, model, baseURL string) *Claude {
 	client := &http.Client{
 		// A redirect would send the brief to another address. The API has no reason to
 		// answer with one.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return newClaude(key, baseURL, client.Do)
+	return newClaude(key, model, baseURL, client.Do)
 }
 
 type doer func(*http.Request) (*http.Response, error)
 
 func (d doer) Do(r *http.Request) (*http.Response, error) { return d(r) }
 
-func newClaude(key, baseURL string, do doer) *Claude {
+func newClaude(key, model, baseURL string, do doer) *Claude {
 	options := []option.RequestOption{
 		// Otherwise the SDK also reads an address, headers and other credentials from the
 		// environment and from files.
@@ -64,7 +68,7 @@ func newClaude(key, baseURL string, do doer) *Claude {
 	if baseURL != "" {
 		options = append(options, option.WithBaseURL(baseURL))
 	}
-	return &Claude{client: anthropic.NewClient(options...)}
+	return &Claude{client: anthropic.NewClient(options...), model: model}
 }
 
 // CallError says why a call has no answer. It never contains the message of the API,
@@ -141,7 +145,7 @@ func (c *Claude) call(ctx context.Context, prompt string, input any, schema map[
 		return Reply{}, err
 	}
 	stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
-		Model:     ClaudeModel,
+		Model:     anthropic.Model(c.model),
 		MaxTokens: maxTokens,
 		System:    []anthropic.TextBlockParam{{Text: prompt}},
 		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(string(data)))},
@@ -157,7 +161,7 @@ func (c *Claude) call(ctx context.Context, prompt string, input any, schema map[
 	for stream.Next() {
 		event := stream.Current()
 		if err := message.Accumulate(event); err != nil {
-			return usage(message), &CallError{Reason: "invalid_stream"}
+			return c.usage(message), &CallError{Reason: "invalid_stream"}
 		}
 		// The thinking comes in other events.
 		if event.Type == "content_block_delta" && event.Delta.Type == "text_delta" && event.Delta.Text != "" {
@@ -165,7 +169,7 @@ func (c *Claude) call(ctx context.Context, prompt string, input any, schema map[
 			onText(event.Delta.Text)
 		}
 	}
-	reply := usage(message)
+	reply := c.usage(message)
 	if ctx.Err() != nil {
 		return reply, ctx.Err()
 	}
@@ -192,8 +196,8 @@ func (c *Claude) call(ctx context.Context, prompt string, input any, schema map[
 }
 
 // usage returns the reply without its text. The tokens of a failed call are paid, too.
-func usage(m anthropic.Message) Reply {
-	return Reply{Model: cmp.Or(string(m.Model), string(ClaudeModel)), InputTokens: int(m.Usage.InputTokens), OutputTokens: int(m.Usage.OutputTokens)}
+func (c *Claude) usage(m anthropic.Message) Reply {
+	return Reply{Model: cmp.Or(string(m.Model), c.model), InputTokens: int(m.Usage.InputTokens), OutputTokens: int(m.Usage.OutputTokens)}
 }
 
 // errorTypes are the documented ones. Another one could be any text.

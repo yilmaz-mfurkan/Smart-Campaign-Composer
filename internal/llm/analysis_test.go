@@ -100,6 +100,7 @@ func TestInvalidAnalysis(t *testing.T) {
 		"null character":                      {replace(t, "Leaves out", `Leaves\u0000out`), "control_character in questions[0].options[1].detail"},
 		"unknown channel":                     {replace(t, `"sms",`, `"push",`), "unknown_value in channels"},
 		"unsupported without text":            {replace(t, "kadın müşterilere", ""), "missing_value in unsupported[0]"},
+		"tone with a capital letter":          {replace(t, "friendly", "Friendly"), "unknown_value in intent.tone"}, // Haiku 5.5 can do this
 		"unknown tone":                        {replace(t, "friendly", "rude"), "unknown_value in intent.tone"},
 		"offer in the goal":                   {replace(t, "Sepeti hatırlat", "%50'ye varan indirimi duyur"), "percentage_not_allowed in intent.message_goal"},
 		"unclear offer, unknown field":        {replace(t, offer30, `{"type":"unclear","evidence":"x","flat":true}`), "invalid_json in intent.offer"},

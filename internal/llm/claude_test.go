@@ -20,7 +20,11 @@ import (
 	"github.com/yilmaz-mfurkan/Smart-Campaign-Composer/internal/testclaude"
 )
 
-const testKey = "test-key-for-the-fake-server"
+const (
+	testKey = "test-key-for-the-fake-server"
+	// Not the default, so that a test notices if the setting is not used.
+	testModel = "claude-sonnet-5-6"
+)
 
 const claudeAnalysis = `{"channels":["sms"],"intent":{"offer":{"type":"none"},"tone":"friendly","language":"tr","message_goal":"Sepeti hatırlat"},"unsupported":[],"questions":[],"conditions":[{"type":"city","in":["İzmir"]}]}`
 
@@ -43,7 +47,7 @@ func TestClaudeAnalysis(t *testing.T) {
 		Answers: []Answer{{Question: "Hangi dönem?", Text: "son 45 gün", Typed: true}, {Question: "How recent?", Text: "Last 30 days"}},
 		Settled: []byte(`[{"type":"city","in":["İzmir"]}]`),
 	}
-	reply, err := NewClaude(testKey, server.URL).Analyze(t.Context(), in)
+	reply, err := NewClaude(testKey, testModel, server.URL).Analyze(t.Context(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +90,7 @@ func TestClaudeAnalysis(t *testing.T) {
 
 	// The corrective call says what was wrong.
 	in.Previous, in.Problems = []byte(`{"broken":`), []content.Problem{{Code: "offer_unproven", Field: "intent.offer.evidence"}}
-	if _, err := NewClaude(testKey, server.URL).Analyze(t.Context(), in); err != nil {
+	if _, err := NewClaude(testKey, testModel, server.URL).Analyze(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}
 	user := server.Requests()[1].User()
@@ -107,7 +111,7 @@ func TestClaudeText(t *testing.T) {
 			server.Prepare(channel, testclaude.Says(output))
 			var pieces []string
 			in := writeInput(t, channel)
-			reply, err := NewClaude(testKey, server.URL).Write(t.Context(), in, func(p string) { pieces = append(pieces, p) })
+			reply, err := NewClaude(testKey, testModel, server.URL).Write(t.Context(), in, func(p string) { pieces = append(pieces, p) })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -137,7 +141,7 @@ func TestClaudeText(t *testing.T) {
 
 			in.Current = content.Message{Subject: "Eski konu", Body: "Eski metin"}
 			in.Problems = []content.Problem{{Code: "content_too_long", Field: channel + ".body", Meta: map[string]any{"limit": 160, "longest": 181}}}
-			if _, err := NewClaude(testKey, server.URL).Write(t.Context(), in, func(string) {}); err != nil {
+			if _, err := NewClaude(testKey, testModel, server.URL).Write(t.Context(), in, func(string) {}); err != nil {
 				t.Fatal(err)
 			}
 			user := server.Requests()[1].User()
@@ -186,7 +190,7 @@ func TestClaudeSchemaOrder(t *testing.T) {
 	t.Parallel()
 	server := testclaude.New(t)
 	server.Prepare(testclaude.Email, testclaude.Says(`{"subject":"a","body":"b"}`))
-	if _, err := NewClaude(testKey, server.URL).Write(t.Context(), writeInput(t, "email"), func(string) {}); err != nil {
+	if _, err := NewClaude(testKey, testModel, server.URL).Write(t.Context(), writeInput(t, "email"), func(string) {}); err != nil {
 		t.Fatal(err)
 	}
 	schema := string(server.Requests()[0].Fields.OutputConfig.Format.Schema)
@@ -204,9 +208,33 @@ func TestClaudeFollowsNoRedirect(t *testing.T) {
 		w.Header().Set("Location", other.URL+"/v1/messages")
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	})
-	reply, err := NewClaude(testKey, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"})
+	reply, err := NewClaude(testKey, testModel, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"})
 	if err == nil || reply.JSON != nil || len(other.Requests()) != 0 {
 		t.Errorf("got %s, %v and %d redirected requests", reply.JSON, err, len(other.Requests()))
+	}
+}
+
+// Both calls use the chosen model, and a call without an answer is recorded with it.
+func TestClaudeModel(t *testing.T) {
+	t.Parallel()
+	server := testclaude.New(t)
+	refused := testclaude.Status(http.StatusUnauthorized, "authentication_error")
+	server.Prepare(testclaude.Analysis, refused)
+	server.Prepare(testclaude.SMS, refused)
+	claude := NewClaude(testKey, testModel, server.URL)
+	analysis, _ := claude.Analyze(t.Context(), AnalysisInput{Brief: "a"})
+	text, _ := claude.Write(t.Context(), writeInput(t, "sms"), func(string) {})
+	if analysis.Model != testModel || text.Model != testModel {
+		t.Errorf("recorded %q and %q, want %q", analysis.Model, text.Model, testModel)
+	}
+	requests := server.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("got %d requests", len(requests))
+	}
+	for _, r := range requests {
+		if r.Fields.Model != testModel {
+			t.Errorf("%s: the request is for %q, want %q", r.Kind, r.Fields.Model, testModel)
+		}
 	}
 }
 
@@ -238,7 +266,7 @@ func TestClaudeErrors(t *testing.T) {
 			server := testclaude.New(t)
 			server.Prepare(testclaude.SMS, tt.answer)
 			server.Prepare(testclaude.Analysis, tt.answer)
-			claude := NewClaude(testKey, server.URL)
+			claude := NewClaude(testKey, testModel, server.URL)
 			write := func() (Reply, error) { return claude.Write(t.Context(), writeInput(t, "sms"), func(string) {}) }
 			analyze := func() (Reply, error) { return claude.Analyze(t.Context(), AnalysisInput{Brief: "Sepet"}) }
 			for call, f := range map[string]func() (Reply, error){"write": write, "analyze": analyze} {
@@ -272,7 +300,7 @@ func TestClaudeRetriesBeforeTheStream(t *testing.T) {
 	t.Parallel()
 	server := testclaude.New(t)
 	server.Prepare(testclaude.Analysis, testclaude.Status(529, "overloaded_error"), testclaude.Says(claudeAnalysis))
-	if reply, err := NewClaude(testKey, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"}); err != nil || string(reply.JSON) != claudeAnalysis {
+	if reply, err := NewClaude(testKey, testModel, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"}); err != nil || string(reply.JSON) != claudeAnalysis {
 		t.Errorf("got %s, %v", reply.JSON, err)
 	}
 }
@@ -283,7 +311,7 @@ func TestClaudeSchemaFailure(t *testing.T) {
 	t.Parallel()
 	server := testclaude.New(t)
 	server.Prepare(testclaude.Analysis, testclaude.Stops("schema_enforcement_failed", claudeAnalysis))
-	reply, err := NewClaude(testKey, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"})
+	reply, err := NewClaude(testKey, testModel, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"})
 	var invalid InvalidOutput
 	if !errors.As(err, &invalid) || invalid[0].Code != "invalid_json" || reply.JSON != nil || reply.OutputTokens != testclaude.OutputTokens {
 		t.Errorf("got %+v, %v", reply, err)
@@ -297,7 +325,7 @@ func TestClaudeEndsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	start := time.Now()
-	_, err := NewClaude(testKey, server.URL).Write(ctx, writeInput(t, "sms"), func(string) { cancel() })
+	_, err := NewClaude(testKey, testModel, server.URL).Write(ctx, writeInput(t, "sms"), func(string) { cancel() })
 	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
 		t.Errorf("got %v after %v", err, time.Since(start))
 	}
@@ -319,7 +347,7 @@ func TestClaudeUsesOnlyItsKey(t *testing.T) {
 	}
 	server := testclaude.New(t)
 	server.Prepare(testclaude.Analysis, testclaude.Says(claudeAnalysis))
-	if _, err := NewClaude(testKey, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"}); err != nil {
+	if _, err := NewClaude(testKey, testModel, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(other.Requests()); n != 0 {
@@ -336,7 +364,7 @@ func TestClaudeUsesOnlyItsKey(t *testing.T) {
 func TestClaudeAddress(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
 	var asked string
-	claude := newClaude(testKey, "", func(r *http.Request) (*http.Response, error) {
+	claude := newClaude(testKey, testModel, "", func(r *http.Request) (*http.Response, error) {
 		asked = r.URL.String()
 		return nil, errors.New("no request may leave this test")
 	})
@@ -354,7 +382,7 @@ func TestClaudeLogsNothing(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(old); log.SetOutput(os.Stderr) })
 	server := testclaude.New(t)
 	server.Prepare(testclaude.Analysis, testclaude.Status(529, "overloaded_error"), testclaude.Overloads("a"))
-	_, _ = NewClaude(testKey, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"})
+	_, _ = NewClaude(testKey, testModel, server.URL).Analyze(t.Context(), AnalysisInput{Brief: "a"})
 	if logs.Len() > 0 {
 		t.Errorf("got %s", logs.String())
 	}

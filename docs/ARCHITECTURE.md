@@ -353,7 +353,7 @@ These measures reduce the risk further, but are not guarantees:
 | Failure | Behaviour |
 |---|---|
 | Timeout, 429, overload | SDK retries (at most 2), then a visible error with a retry button |
-| Invalid output or `schema_enforcement_failed` | One extra call in total, with the reason. It uses a new `generation_id` |
+| Invalid output or `schema_enforcement_failed`, which Haiku 5.5 does not have | One extra call in total, with the reason. It uses a new `generation_id` |
 | Refusal | No automatic retry. The code is `refused`, because the same input would probably be refused again |
 | Stream interrupted or cut off (`max_tokens`) | Nothing of it is used, also if it looks complete. Content becomes `incomplete`. No automatic retry, because the SDK does not repeat a call whose answer has started |
 | Any other error, such as a wrong key | `llm_error`. The log has the reason, the HTTP status and the request ID |
@@ -377,9 +377,10 @@ The UI always shows which one is active (`llm` in `GET /config`). The choice is 
 
 **The Claude client** (`internal/llm/claude.go`):
 
-- **Only the key is configurable.** It is passed to the SDK explicitly, and the SDK is told to ignore its environment. An explicit key alone is not enough: the SDK would still read `ANTHROPIC_BASE_URL`, which could send the key and the brief to another address. Redirects are not followed.
+- **Only the key and the model are configurable**, both in `.env`. One model is used for both calls. It must accept an effort and a schema, such as `claude-haiku-5-5`, `claude-sonnet-5-6` or `claude-opus-5-6`. A wrong name is not found at the start, but fails the first call with `llm_error`. The key is passed to the SDK explicitly, and the SDK is told to ignore its environment. An explicit key alone is not enough: the SDK would still read `ANTHROPIC_BASE_URL`, which could send the key and the brief to another address. Redirects are not followed.
 - **Instructions and data are separate.** The system prompt is always the same text. The brief, the answers and `message_goal` are fields of one JSON object in the user message.
 - **Structured output** gets a schema for each call. It has no word for consent or for all customers. It cannot express lengths, ranges or a number of items, so the prompt says these and the parsers check them.
+- **The capitalization of fixed words is not guaranteed** on Haiku 5.5, so `Friendly` could come instead of `friendly`. The parsers stay strict: it is invalid output and leads to the corrective call.
 - **An answer is read only if it ended normally** (`end_turn`).
 - **Every call has a limit** of 16,000 output tokens including the thinking, and shares the two minutes of its analysis or text with the retries.
 
@@ -1115,7 +1116,7 @@ flowchart LR
 | Retry deadline | 30 min |
 | Snapshot validity | 15 min |
 | Large audience warning | More than 50% of customers |
-| Model | Claude Opus 5.6 |
+| Model | `claude-haiku-5-5`, or `CLAUDE_MODEL` in `.env`. Chosen for cost, not measured |
 | Effort | `medium`, separate for analysis and content. Not measured |
 | Output tokens of one call, with thinking | At most 16,000 |
 | `DEMO_TOOLS` | Off in code, on in the demo Compose file |
@@ -1312,7 +1313,7 @@ The time was limited, so these were cut. The core flow comes first.
 | Not done | What this means |
 |---|---|
 | **Evaluation with real Claude** (`make eval`) | Nobody has measured how often a model understands a brief wrongly, misses an offer or follows an injected instruction. The guarantees in the code hold for every model output, and the marketer reviews the rest. The plan is in [LLM evaluation](#llm-evaluation) |
-| **Choice of the model by measurement** | Claude Opus 5.6 with medium effort is the default without a comparison |
+| **Choice of the model by measurement** | Claude Haiku 5.5 with medium effort is the default because of its price. Nobody has measured whether it understands briefs well enough, or how much better a larger model would be. `CLAUDE_MODEL` changes it ([decision 15](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)) |
 | **Test against the real Claude API** | The tests use a local server that checks requests against the documentation. It cannot prove that the real API accepts the schemas |
 | **Load test** (`make loadtest`) | The rate limit is tested with 3 workers. Throughput, limiter contention and query plans with 200,000 messages are not measured |
 | **Metrics** (`/metrics`) | There are only structured logs and the tables `message_attempts` and `llm_generations` |

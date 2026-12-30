@@ -26,6 +26,9 @@ const (
 // so that a test can see which one is recorded.
 const Model = "claude-from-the-answer"
 
+// models accept our requests: adaptive thinking, an effort and a schema.
+var models = []string{"claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"}
+
 // Usage of every complete answer.
 const (
 	InputTokens  = 1234
@@ -149,8 +152,8 @@ func (r Request) check() string {
 	var all map[string]jsontext.Value
 	_ = json.Unmarshal([]byte(r.Body), &all)
 	for name := range all {
-		// Opus 5.6 rejects sampling parameters, forced tools and disabled thinking. We
-		// need none of the others.
+		// Every model rejects some of the others, such as sampling parameters or disabled
+		// thinking. We need none of them.
 		if !slices.Contains([]string{"model", "max_tokens", "stream", "system", "messages", "output_config"}, name) {
 			return "unexpected parameter " + name
 		}
@@ -158,7 +161,7 @@ func (r Request) check() string {
 	switch {
 	case r.Header.Get("anthropic-version") == "":
 		return "no anthropic-version"
-	case f.Model != "claude-opus-5-6":
+	case !slices.Contains(models, f.Model):
 		return "unknown model " + f.Model
 	case f.MaxTokens < 1 || f.MaxTokens > 128_000:
 		return "max_tokens out of range"
