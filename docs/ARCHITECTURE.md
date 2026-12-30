@@ -484,9 +484,9 @@ One function replaces the variables for length checks, previews and messages. It
 | Field | Allowed |
 |---|---|
 | `offer` | `{"type": "none"}`, or `percent` with a whole `value` from 1 to 100. Must be present |
-| `tone` | `friendly`, `formal`, `playful`, `urgent` |
+| `tone` | `friendly`, `formal`, `playful`, `urgent`. In Turkish, the prompt asks for "sen" with a friendly or playful tone and for "siz" with a formal one. No code checks this |
 | `language` | `tr`, `en` |
-| `message_goal` | 1 to 200 characters, without percentages. It reaches the content call, so "%50'ye varan" in it would come back in the text |
+| `message_goal` | 1 to 200 characters, without percentages. It reaches the content call, so "%50'ye varan" in it would come back in the text. The prompt also forbids to say who receives the message, which no code checks |
 
 Other offers, such as "100 TL indirim" or free shipping, are described in `message_goal`. No code checks them.
 
