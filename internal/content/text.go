@@ -83,24 +83,29 @@ var (
 // CheckText returns the problems of a text that do not depend on the customers.
 // They are the same for generated and for edited text, and block the approval.
 func CheckText(channel string, m Message) (problems []Problem) {
-	check := func(name, text string) {
-		field := channel + "." + name
-		if strings.TrimSpace(text) == "" {
-			problems = append(problems, Problem{Code: "content_missing", Field: field})
-			return
+	for _, f := range fields(channel, m) {
+		if strings.TrimSpace(f.text) == "" {
+			problems = append(problems, Problem{Code: "content_missing", Field: f.name})
+			continue
 		}
 		// Any brace is a problem. A customer should never read "{first_name}", and
 		// a brace on purpose is unlikely in a message.
-		if found := leftover.FindAllString(knownVariable.ReplaceAllString(text, " "), -1); len(found) > 0 {
-			problems = append(problems, Problem{Code: "unknown_variable", Field: field, Meta: map[string]any{"values": found}})
+		if found := leftover.FindAllString(knownVariable.ReplaceAllString(f.text, " "), -1); len(found) > 0 {
+			problems = append(problems, Problem{Code: "unknown_variable", Field: f.name, Meta: map[string]any{"values": found}})
 		}
 	}
-	if channel == Email {
-		check("subject", m.Subject)
-		if strings.ContainsAny(m.Subject, "\r\n") {
-			problems = append(problems, Problem{Code: "subject_not_one_line", Field: "email.subject"})
-		}
+	if channel == Email && strings.ContainsAny(m.Subject, "\r\n") {
+		problems = append(problems, Problem{Code: "subject_not_one_line", Field: "email.subject"})
 	}
-	check("body", m.Body)
 	return problems
+}
+
+type field struct{ name, text string }
+
+// fields returns the texts a channel has.
+func fields(channel string, m Message) []field {
+	if channel == Email {
+		return []field{{"email.subject", m.Subject}, {"email.body", m.Body}}
+	}
+	return []field{{channel + ".body", m.Body}}
 }
