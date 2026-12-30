@@ -259,7 +259,7 @@ The answers to one round:
 | Returns a type of condition the marketer decided against, such as the option that was not chosen | Question `changed` |
 | Finds conditions after the answer `all` | Question `changed`, unless it asks about the audience anyway |
 | Asks about the same words of the brief again | The new choice replaces the old one |
-| Asks about other words, and one option lacks a settled condition | The condition is added to that option |
+| Asks about other words, and one option lacks a settled condition | The condition is added to that option, unless two options would become equal. The question is then about the condition itself |
 
 - **It works in the last round.** The question has two options with their own conditions, so no LLM call is needed. A manual rule is possible as well.
 - **An own text decides nothing yet.** What was settled stays until an option or a manual rule replaces it. If the next analysis understood the text, the marketer confirms the change with one click.

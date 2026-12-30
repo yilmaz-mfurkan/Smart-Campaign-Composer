@@ -174,6 +174,41 @@ func TestNewQuestionAboutASettledCondition(t *testing.T) {
 	}
 }
 
+// An invented quote is dropped. Two missing quotes are not the same words, so the
+// city from the brief must stay in the option that does not mention it.
+func TestMissingQuotesAreNotTheSameWords(t *testing.T) {
+	const question = `{"text":"Who?","quote":"","options":[{"label":"A","detail":"","conditions":[` + inAnkara + `]},{"label":"B","detail":"","conditions":[{"type":"signed_up","within_days":7}]}],"recommendation":null}`
+	c := afterFirstRound(t)
+	c.receive("round-2", output(conditions(cart30, spent2000), noOffer, women, question), false)
+	c.wantQuestions("q1")
+	c.wantRule(c.answer(submit("round-2", q1b)), segment.Segment, conditions(cart30, inIstanbul, spent2000, `{"type":"signed_up","within_days":7}`))
+}
+
+// The question is about the settled condition itself, so adding it to both options
+// would leave no choice.
+func TestQuestionAboutKeepingACondition(t *testing.T) {
+	const question = `{"text":"Only with a cart?","quote":"müşterilere","options":[{"label":"No cart needed","detail":"","conditions":[]},{"label":"With a cart","detail":"","conditions":[` + cart30 + `]}],"recommendation":null}`
+	for option, want := range map[string]string{q1a: conditions(inIstanbul, spent2000), q1b: conditions(cart30, inIstanbul, spent2000)} {
+		c := afterFirstRound(t)
+		c.receive("round-2", output(conditions(inIstanbul, spent2000), noOffer, women, question), false)
+		c.wantQuestions("q1")
+		c.wantRule(c.answer(submit("round-2", option)), segment.Segment, want)
+	}
+}
+
+// A condition that was only added to an option does not belong to the words of that
+// question. Asking about them again must not remove it.
+func TestAddedConditionKeepsItsOwnWords(t *testing.T) {
+	question := func(second string) string {
+		return `{"text":"Who?","quote":"çok harcayan","options":[{"label":"A","detail":"","conditions":[` + inAnkara + `]},{"label":"B","detail":"","conditions":[` + second + `]}],"recommendation":null}`
+	}
+	c := afterFirstRound(t)
+	c.receive("round-2", output(conditions(cart30), noOffer, women, question(spent2000)), true)
+	c.answer(submit("round-2", q1b+`,{"question":"confirm","text":"emin değilim"}`))
+	c.receive("round-3", output(conditions(cart30), noOffer, women, question(`{"type":"total_spent","min":3000}`)), false)
+	c.wantRule(c.answer(submit("round-3", q1b)), segment.Segment, conditions(cart30, inIstanbul, `{"type":"total_spent","min":3000}`))
+}
+
 // An analysis can be repeated, for example after a timeout. The second one must
 // see the same decisions as the first.
 func TestRepeatedAnalysisSeesTheSameDecisions(t *testing.T) {

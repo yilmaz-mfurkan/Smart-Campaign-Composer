@@ -159,9 +159,34 @@ func (d Decisions) protectQuestions(a *llm.Analysis) (asked map[string]bool, err
 				options[j].Conditions = join(conditions)
 			}
 		}
-		a.Questions[i].Options = options
+		// Two equal options mean that the question is about the settled condition
+		// itself. Adding it to both would leave no choice.
+		if !equalOptions(options) {
+			a.Questions[i].Options = options
+		}
 	}
 	return asked, nil
+}
+
+func equalOptions(options []llm.Option) bool {
+	seen := map[string]bool{}
+	for _, o := range options {
+		list, _, err := split(o.Conditions)
+		if err != nil {
+			return false // not possible, they were split before
+		}
+		var key []string
+		for _, c := range list {
+			key = append(key, string(c.JSON))
+		}
+		slices.Sort(key)
+		k := strings.Join(key, ",")
+		if seen[k] {
+			return true
+		}
+		seen[k] = true
+	}
+	return false
 }
 
 // conflict returns the question about conditions that changed. If nothing else
@@ -219,8 +244,8 @@ func (d Decisions) settle(c Clarification, answers map[string]Answer) (Decisions
 			}
 			for _, condition := range list {
 				s := Settled{Type: condition.Type, Condition: condition.JSON, Chosen: true, Quote: q.Quote}
-				if before, ok := d.settled(s.Type); ok && string(before.Condition) == string(s.Condition) && before.Quote != "" {
-					s.Quote = before.Quote
+				if before, ok := d.settled(s.Type); ok && string(before.Condition) == string(s.Condition) {
+					s.Quote = before.Quote // it was only added to this option
 				}
 				next.Settled = append(next.Settled, s)
 			}
