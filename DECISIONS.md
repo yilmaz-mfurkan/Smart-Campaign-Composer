@@ -176,7 +176,7 @@ Due retries are also claimed before new messages now. Ordering by time alone mad
 
 > The LLM can propose an audience, but it cannot grant permission to send widely.
 
-**Trade-off:** "In Ankara *or* spent over 5,000 TL" cannot be expressed. The system says so and suggests two campaigns. A list of all cities would still reach everyone, so audiences above 50% of customers need explicit acknowledgement.
+**Trade-off:** "In Ankara *or* spent over 5,000 TL" cannot be expressed, and the marketer needs two campaigns for it. No code recognizes an "or". What the model makes of such a brief is not fixed, so the marketer has to notice it in the review, which shows the conditions and the number of customers. A list of all cities would still reach everyone, so audiences above 50% of customers need explicit acknowledgement.
 
 ### 23. Rules are exact, and an invalid rule selects nobody
 
@@ -289,7 +289,7 @@ The words around the quote count as well. Otherwise the LLM could quote only "%5
 
 **Why:** For "women over 25 in Bursa", the mock recognizes only the city. It cannot know what it missed, so continuing would target everyone in Bursa.
 
-**The examples have one place.** They are in the backend, next to the mock that knows them, and the UI will get them from the API. A copy in the UI could differ by one character, and the example would then ask for confirmation.
+**The examples have one place.** They are in the backend, next to the mock that knows them, and the UI gets them from the API, with `GET /config`. A copy in the UI could differ by one character, and the example would then ask for confirmation.
 
 **What changed:** The abandoned cart brief of the case became the fourth example. The other three either had no question or one without a recommendation, so nobody could see a recommendation without a Claude key.
 
@@ -401,7 +401,9 @@ Two things in the output were wrong, and each got a rule in the prompt. The mess
 
 ### 18. Server-Sent Events and one API instance
 
-**Decision:** One SSE stream per campaign carries generated text and delivery counts. Partial text is kept in the memory of a single API instance.
+**Decision:** One SSE stream per campaign carries the state of the campaign and the delivery counts. A single API instance keeps the viewers of a campaign in its memory.
+
+**What changed:** The stream was also planned to carry a text while it is written, with the partial text in the memory of the API. This live text was not built. A text arrives with the state when it is complete. The alternatives below were judged for the plan with the live text.
 
 | Alternative | Why not |
 |---|---|
@@ -453,7 +455,7 @@ Two things in the output were wrong, and each got a rule in the prompt. The mess
 
 **Why handwritten SQL:** Claiming and rate limiting depend on exact locking behaviour. An ORM would hide the part that most needs review.
 
-**JSON:** Untrusted JSON is read with `encoding/json/v2` from the standard library. The older package accepts keys in the wrong case, lets the last of two equal keys win and can ignore text after the value.
+**JSON:** Untrusted JSON, from the browser and from the LLM, is read with `encoding/json/v2` from the standard library. The older package accepts keys in the wrong case, lets the last of two equal keys win and can ignore text after the value. The mock provider still uses the older package for the requests of our own worker.
 
 **Trade-off:** More code for simple queries.
 

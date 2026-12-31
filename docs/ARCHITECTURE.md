@@ -127,7 +127,7 @@ A generation belongs to the API process and not to a browser. Closing the tab or
 - **A channel without eligible recipients** gets no automatic generation either. The marketer can still start one.
 - **A manual entry** after a failed analysis starts no generation either. The marketer writes the texts or asks for them.
 - **A result is stored** only if the campaign is in `review`, the channel is still `generating` and the `generation_id` is the current one.
-- **The corrective call** keeps the status `generating` and gets a new `generation_id`, so the client clears the draft. With the live text, the state will also say why, with a code such as `offer_mismatch`, so the UI can explain why the draft disappeared.
+- **The corrective call** keeps the status `generating` and gets a new `generation_id`. With the live text, which is not built, the client would clear its draft at a new ID. The state would also say why, with a code such as `offer_mismatch`, so the UI could explain why the draft disappeared.
 
 ### Restart recovery
 
@@ -164,7 +164,6 @@ sequenceDiagram
     par One call per selected channel
         A->>L: Content call (confirmed fields only)
         L-->>A: Streamed JSON
-        A-->>M: content_delta events
         A->>A: Validate complete content
     end
     A-->>M: Review state with blockers and warnings
@@ -381,7 +380,7 @@ The UI shows which one is active at the bottom of the campaign list, as "Claude"
 
 - **Only the key and the model are configurable**, both in `.env`. One model is used for both calls. It must accept an effort and a schema, such as `claude-haiku-5-5`, `claude-sonnet-5-6` or `claude-opus-5-6`. A wrong name is not found at the start, but fails the first call with `llm_error`. The key is passed to the SDK explicitly, and the SDK is told to ignore its environment. An explicit key alone is not enough: the SDK would still read `ANTHROPIC_BASE_URL`, which could send the key and the brief to another address. Redirects are not followed.
 - **Instructions and data are separate.** The system prompt is always the same text. The brief, the answers and `message_goal` are fields of one JSON object in the user message.
-- **Structured output** gets a schema for each call. It has no word for consent or for all customers. It cannot express lengths, ranges or a number of items, so the prompt says these and the parsers check them.
+- **Structured output** gets a schema for each call. It has no word for consent or for all customers. It can say that the list of cities is not empty, but no other number of items, no lengths and no ranges. The prompt says these, and the parsers check them.
 - **The capitalization of fixed words is not guaranteed** on Haiku 5.5, so `Friendly` could come instead of `friendly`. The parsers stay strict: it is invalid output and leads to the corrective call.
 - **An answer is read only if it ended normally** (`end_turn`).
 - **Every call has a limit** of 16,000 output tokens including the thinking, and shares the two minutes of its analysis or text with the retries.
@@ -519,7 +518,7 @@ The percentages are read from the brief at the position of the quote. "%50" quot
 | "yüzde yirmi otuz", "yüzde iki buçuk", "yüzde elli bir üründe", "fifty percent", more than three values | Nothing. The marketer is still asked |
 | A quote without any percentage | Nothing. The offer is `unproven`, because the quote says nothing about it |
 
-In words, only 1 to 9, the tens, and the tens with 5 are read, directly after "yüzde". If one number of a quote is not certain, there is no suggestion at all.
+In words, only 1 to 9, the tens, the tens with 5, and 100 are read, directly after "yüzde". If one number of a quote is not certain, there is no suggestion at all.
 
 In a text, every percentage must be clear and equal to the offer. Without an offer, every percentage is wrong, "%0 faiz" as well. Promises without a percentage, such as "faizsiz", are not found and stay with the human review. The checks of generated text lead to one corrective call. What happens if the problem is still there depends on the harm:
 
@@ -1013,7 +1012,7 @@ Each side owns its schema. `setup` migrates only the application database, and t
 
 | Request | Purpose |
 |---|---|
-| `GET /config` | Active LLM, demo tools, example briefs |
+| `GET /config` | Active LLM and example briefs |
 | `GET /campaigns` | List campaigns with title, status and the number of unknown messages |
 | `POST /campaigns` | Submit a brief and start analysis |
 | `GET /campaigns/{id}` | Full campaign state, including `version`, `blockers` and `warnings` |
@@ -1050,19 +1049,19 @@ Each side owns its schema. `setup` migrates only the application database, and t
 - **`acknowledged`** contains exactly the codes that require it. A missing or additional one returns `422`.
 - **Each channel** returns its number of eligible recipients. The approval creates messages only for channels that have some.
 - **Offer evidence** is `{ quote, source }`, with `brief` or `answer`. It is `null` once a person sets or changes the offer.
-- **`GET /config`** returns which LLM is active, whether the demo tools are on, and the four example briefs. It says nothing about the key.
+- **`GET /config`** returns which LLM is active and the four example briefs. Its field `demo_tools` is always `false`, because the demo tools are not built. It says nothing about the key.
 - **The campaign includes the delivery counts**, so the final numbers are not missed when the stream closes.
 
 ### SSE events
 
 | Event | Content | Sent |
 |---|---|---|
-| `state` | Full campaign, plus partial text with its `generation_id`, `last_seq` and, during a corrective call, the reason code | On connect and on every state change |
+| `state` | Full campaign. Planned with the live text: partial text with its `generation_id`, `last_seq` and, during a corrective call, the reason code | On connect and on every state change |
 | `content_delta` | `channel`, `generation_id`, `seq`, `field`, `text` | As text arrives. Planned with the live text, like the partial text in `state` |
 | `delivery` | Counts per channel and status, cooldown | At most once per second, when changed |
 
-- **Reconnect:** `state` is always sent first. Reading the partial text and subscribing happen under one lock, so no chunk is lost or repeated. The client ignores any `seq` up to `last_seq` and reconnects if it sees a gap.
-- **New generation:** a new `generation_id` tells the client to clear the field. The `state` with the new ID comes before its first delta, and the last delta before the final `state`. `seq` starts at 1, and the subject and the body of an email share it.
+- **Reconnect:** `state` is always sent first. Planned with the live text: reading the partial text and subscribing happen under one lock, so no chunk is lost or repeated. The client ignores any `seq` up to `last_seq` and reconnects if it sees a gap.
+- **New generation**, planned with the live text: a new `generation_id` tells the client to clear the field. The `state` with the new ID comes before its first delta, and the last delta before the final `state`. `seq` starts at 1, and the subject and the body of an email share it.
 - **Closed tab:** generation continues in the background.
 - **Unknown campaign:** a normal `404`, before a stream starts.
 - **Shutdown:** open streams and running calls end when the shutdown starts, so they cannot delay it.
@@ -1079,7 +1078,7 @@ The server has no general write timeout, because it would end every stream. The 
 | Endpoint | Purpose |
 |---|---|
 | `/healthz` | The process is running |
-| `/readyz` | Postgres is reachable |
+| `/readyz` | Postgres is reachable. The API also waits until the calls of its last run are cleaned up |
 
 There are [no metrics](#17-not-done). Logs are structured JSON with campaign, message and claim identifiers. `message_attempts` is the audit trail for a single message.
 
@@ -1121,9 +1120,8 @@ flowchart LR
 | Model | `claude-haiku-5-5`, or `CLAUDE_MODEL` in `.env`. Chosen for cost, not measured |
 | Effort | `medium`, separate for analysis and content. Not measured |
 | Output tokens of one call, with thinking | At most 16,000 |
-| `DEMO_TOOLS` | Off in code, on in the demo Compose file |
 
-With `DEMO_TOOLS` on, a separate test page can withdraw a customer's consent and choose a provider fault scenario. The API forwards the scenario to the provider. When it is off, these routes are not registered.
+The demo tools are not built. The plan was a setting `DEMO_TOOLS` and a separate test page that withdraws a customer's consent and chooses a provider fault scenario. No code reads such a setting, and there is no such page or route.
 
 ## 14. Testing strategy
 
@@ -1284,7 +1282,7 @@ web/                Vue application
 docs/               this document
 AGENTS.md           working rules for AI agents and developers
 .claude/            permission rules and the phase review for Claude Code
-ai-sessions/        raw AI session records
+ai-sessions/        records of the AI sessions
 ```
 
 Dependency rules: `delivery` never imports `llm`, also not through another package, and `provider` imports no other internal package.
@@ -1302,7 +1300,7 @@ Dependency rules: `delivery` never imports `llm`, also not through another packa
 - **Consent has a gap of milliseconds** between the check and the request.
 - **A customer who purchases after the snapshot may still get the message.** Only consent and destination are checked again.
 - **Any purchase after a cart addition counts as completing the cart.** Products are not matched.
-- **One API instance.** Partial text is kept in memory and is lost on restart.
+- **One API instance.** It keeps the viewers of a campaign in its memory, so a second instance would not tell them about a change. A text that is being written during a restart is lost and ends as `incomplete`.
 - **One queue per channel.** A very large campaign delays the ones behind it.
 - **SMS length follows the case rule of 160 characters.** Real SMS with characters such as `ş` or `ğ` is split into shorter segments.
 - **Only percentages are checked as offers.** Amounts in lira, free shipping and percentages in words ("yarı fiyatına") are not. Links and phone numbers that are disguised on purpose can be missed.
@@ -1323,12 +1321,14 @@ The time was limited, so these were cut. The core flow comes first.
 | Not done | What this means |
 |---|---|
 | **Evaluation with real Claude** (`make eval`) | Nobody has measured how often a model understands a brief wrongly, misses an offer or follows an injected instruction. The guarantees in the code hold for every model output, and the marketer reviews the rest. The plan is in [LLM evaluation](#llm-evaluation) |
-| **Choice of the model by measurement** | Claude Haiku 5.5 with medium effort is the default because of its price. It handled three briefs in a test by hand, which is too little to say whether it understands briefs well enough. No other model was tried. `CLAUDE_MODEL` changes it ([decision 15](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)) |
+| **Choice of the model by measurement** | Claude Haiku 5.5 with medium effort is the default because of its price. It handled three briefs in two runs by hand, which is too little to say whether it understands briefs well enough. No other model was tried. `CLAUDE_MODEL` changes it ([decision 15](../DECISIONS.md#15-the-model-should-be-chosen-by-measurement)) |
 | **Automated test against the real Claude API** | The tests use a local server that checks requests against the documentation. The real API accepted the schemas in a test by hand, on commit `86fd624`. A later change of a schema or of the API would not be noticed |
 | **Load test** (`make loadtest`) | The rate limit is tested with 3 workers. Throughput, limiter contention and query plans with 200,000 messages are not measured |
 | **Metrics** (`/metrics`) | There are only structured logs and the tables `message_attempts` and `llm_generations` |
 | **Contract tests** | No test compares the responses with `api/openapi.yaml`. They can drift apart without a failing test. Only the types of the frontend are compared with it |
 | **Test in a browser** (Playwright) | The full flow in a browser was only checked by hand |
+| **Live text** | A text appears when it is complete, not while it is written. The contract and the frontend have fields for it, marked `x-may-change: 5d`, and they are never filled. See "Answered" below |
+| **Demo tools** | No page withdraws a customer's consent or chooses a provider fault while a campaign is sent. The tests cover these cases, and the mock provider takes a fault script with `PUT /admin/scripts` |
 
 **Dropped:** the campaign does not store whether a person edited a text. The UI asks every time before a new text replaces an existing one.
 

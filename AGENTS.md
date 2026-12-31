@@ -2,7 +2,7 @@
 
 Smart Campaign Composer turns a marketer's brief into an audience and SMS/email content with Claude, waits for human approval, then sends through a mock provider and shows progress live.
 
-**Current state: backend and frontend are merged and frozen. The live text and the demo tools are not built. A campaign goes from the brief to the last message in the browser, with the mock or with Claude. The automated tests use a local server instead of Claude (`internal/testclaude`). By hand, three briefs were run with the real Claude Haiku 5.5, and the API accepted our schemas.** Update this line as the project grows.
+**Current state: backend and frontend are merged and frozen. The live text and the demo tools are not built. A campaign goes from the brief to the last message in the browser, with the mock or with Claude. The automated tests use a local server instead of Claude (`internal/testclaude`). By hand, three briefs were run twice with the real Claude Haiku 5.5, and the API accepted our schemas.** Update this line as the project grows.
 
 ## Read first
 
