@@ -115,7 +115,9 @@ A generation belongs to the API process and not to a browser. Closing the tab or
 
 | What ends it early | Without earlier text | With earlier text |
 |---|---|---|
-| The stream from the LLM breaks, the time limit is reached or the API restarts | `incomplete`, and the unfinished text is discarded | `ready` with an error |
+| The answer of the LLM breaks off or is cut off after some of its text has arrived | `incomplete`, and the unfinished text is discarded | `ready` with an error |
+| The same before any text has arrived, for example while the model is still thinking | `failed` | `ready` with an error |
+| The time limit is reached or the API restarts, with or without text so far | `incomplete`, and the unfinished text is discarded | `ready` with an error |
 | The LLM gives no answer, or the text is still wrong after the correction | `failed` | `ready` with an error |
 | The marketer switches the channel off | `empty`, without an error | `ready`, without an error |
 | A newer generation of the same channel | The newer one decides | The newer one decides |
@@ -355,7 +357,7 @@ These measures reduce the risk further, but are not guarantees:
 | Timeout, 429, overload | SDK retries (at most 2), then a visible error with a retry button |
 | Invalid output or `schema_enforcement_failed`, which Haiku 5.5 does not have | One extra call in total, with the reason. It uses a new `generation_id` |
 | Refusal | No automatic retry. The code is `refused`, because the same input would probably be refused again |
-| Stream interrupted or cut off (`max_tokens`) | Nothing of it is used, also if it looks complete. Content becomes `incomplete`. No automatic retry, because the SDK does not repeat a call whose answer has started |
+| Stream interrupted or cut off (`max_tokens`) | Nothing of it is used, also if it looks complete. Content becomes `incomplete`, or `failed` if no text had arrived yet. No automatic retry, because the SDK does not repeat a call whose answer has started |
 | Any other error, such as a wrong key | `llm_error`. The log has the reason, the HTTP status and the request ID |
 
 For the analysis, these rules apply in addition:
@@ -1306,6 +1308,12 @@ Dependency rules: `delivery` never imports `llm`, also not through another packa
 - **Only percentages are checked as offers.** Amounts in lira, free shipping and percentages in words ("yarı fiyatına") are not. Links and phone numbers that are disguised on purpose can be missed.
 - **A text can contain invented facts.** The prompt forbids them, but no code can find them. In a test with the real Claude Haiku 5.5, the texts for a brief about Bursa said "Bursa'daki mağazamızda", although the brief names no store. The person who reviews the text has to notice this.
 - **Spelling is not checked.** In the same test, one message goal said "Indirim" instead of "İndirim". The goal is also the title of the campaign. This, too, is left to the person who reviews it.
+- **Three values or steps have no test that protects them.** The code is right today, but a wrong change would not be noticed:
+  - *The limit for stuck calls* (3 minutes) must stay above the limit for the calls themselves (2 minutes). Otherwise the periodic check could end a call that is still allowed to run.
+  - *The `503` before the restart recovery is done.* Without it, a new call could be mistaken for one of the earlier process.
+  - *The keepalive of 15 seconds.* The test replaces it with a short one. A value of 75 seconds would pass, although nginx closes a silent connection after 60.
+- **The screens have no own text for `refused`.** They show a general error, so a marketer may try a brief again that will probably be refused again. Each try is a paid call.
+- **The OpenAPI contract does not mention the `503` during the start.** Its body is plain text and not the error format of the API.
 - **No authentication**, and no opt-out text in messages.
 
 ## 17. Not done
