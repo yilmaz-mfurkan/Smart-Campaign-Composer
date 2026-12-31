@@ -1,10 +1,5 @@
 # AI session records
 
-This folder contains the raw records of the AI sessions used to build this project.
+This folder contains the records of the AI sessions used to build this project, one Markdown file per session.
 
-| Session | Purpose |
-|---|---|
-| Planning | A separate Claude Code session. It prepared the architecture ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)), the decisions ([DECISIONS.md](../DECISIONS.md)) and the prompt that started the backend session |
-| Backend | Claude Code. Implements the backend in phases, starting from those documents and that prompt |
-
-The project owner adds the raw records. Their content is not edited, except to mask secrets and personal data.
+The files were made from the records that the tools store. Messages and answers are unchanged. Images and long tool output are left out, and email addresses and the names of the owner's other folders are masked.
